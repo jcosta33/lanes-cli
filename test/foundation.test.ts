@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { discoverGit } from "../src/git";
-import { initialize } from "../src/bootstrap";
+import { initialize, doctor } from "../src/bootstrap";
 import { loadConfig } from "../src/config";
+import { skill } from "../src/skill";
 import { Store } from "../src/state";
 async function repo() {
   const dir = await mkdtemp(join(tmpdir(), "lanes-test-"));
@@ -50,7 +51,11 @@ test("init refuses symlink ancestors", async () => {
   const { dir } = await repo();
   const other = await mkdtemp(join(tmpdir(), "lanes-out-"));
   try {
-    await symlink(other, join(dir, ".agents"));
+    await symlink(
+      other,
+      join(dir, ".agents"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
     const g = await discoverGit(dir);
     await expect(initialize(g, {})).rejects.toThrow("Symlink");
     expect(
@@ -113,6 +118,66 @@ test("clean fails closed when Git cannot inspect a worktree", async () => {
     const g = await discoverGit(dir);
     await expect(g.clean(join(dir, "missing"))).rejects.toThrow();
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("installed skill is exact, compatible customizations survive, and incompatible markers refuse", async () => {
+  const { dir } = await repo();
+  try {
+    const g = await discoverGit(dir);
+    await initialize(g, { base: "trunk" });
+    const path = join(dir, ".agents", "skills", "lanes", "SKILL.md");
+    expect(await readFile(path, "utf8")).toBe(skill);
+    await initialize(g, {});
+    expect(await readFile(path, "utf8")).toBe(skill);
+    const custom =
+      "---\nname: lanes\nlanes-skill-version: 1   \n---\nCustomized\n";
+    await writeFile(path, custom);
+    await initialize(g, {});
+    expect(await readFile(path, "utf8")).toBe(custom);
+    await writeFile(path, custom.replace("version: 1", "version: 2"));
+    await expect(initialize(g, {})).rejects.toThrow("Incompatible skill");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test("doctor reports local GitHub prerequisites and propagates cancellation", async () => {
+  const { dir, git } = await repo();
+  const oldGH = process.env.GH_TOKEN,
+    oldGitHub = process.env.GITHUB_TOKEN,
+    oldTest = process.env.LANES_GITHUB_TEST_TOKEN;
+  try {
+    delete process.env.GH_TOKEN;
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.LANES_GITHUB_TEST_TOKEN;
+    const g = await discoverGit(dir);
+    await initialize(g, { skipSkill: true });
+    await writeFile(
+      join(dir, "lanes.toml"),
+      'version=1\nbase="main"\nprovider="github"\nrepository="owner/repo"\n',
+    );
+    git("add", "lanes.toml");
+    git("commit", "-m", "policy");
+    const result = await doctor(g);
+    expect(result.issues).toContain("Configured GitHub remote is missing");
+    expect(result.issues).toContain(
+      "GitHub token environment variable is missing",
+    );
+    const controller = new AbortController();
+    controller.abort();
+    const cancelled = await discoverGit(dir);
+    Object.defineProperty(cancelled, "signal", { value: controller.signal });
+    await expect(doctor(cancelled)).rejects.toMatchObject({
+      code: "CANCELLED",
+    });
+  } finally {
+    if (oldGH !== undefined) process.env.GH_TOKEN = oldGH;
+    else delete process.env.GH_TOKEN;
+    if (oldGitHub !== undefined) process.env.GITHUB_TOKEN = oldGitHub;
+    else delete process.env.GITHUB_TOKEN;
+    if (oldTest !== undefined) process.env.LANES_GITHUB_TEST_TOKEN = oldTest;
+    else delete process.env.LANES_GITHUB_TEST_TOKEN;
     await rm(dir, { recursive: true, force: true });
   }
 });

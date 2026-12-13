@@ -1,6 +1,7 @@
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { Git } from "./git";
+import { GitHub } from "./github";
 import { actorFor, configTemplate, loadConfig, parseConfig } from "./config";
 import { LanesError } from "./runtime";
 import { Store } from "./state";
@@ -33,12 +34,24 @@ export async function initialize(
   git: Git,
   options: { base?: string; skipSkill?: boolean; dryRun?: boolean },
 ): Promise<Record<string, unknown>> {
+  const policyResult = await git.run([
+    "config",
+    "--local",
+    "--get",
+    "lanes.policyRef",
+  ]);
+  if (policyResult.code !== 0 && policyResult.code !== 1)
+    throw new LanesError("GIT_FAILED", "Cannot read policy ref");
+  const policy = policyResult.out.toString("utf8").trim();
+  if (policy && !policy.startsWith("refs/heads/"))
+    throw new LanesError("INVALID_POLICY", "Policy ref must be a branch");
   const base =
     options.base ??
-    ((await git.run(["symbolic-ref", "--quiet", "--short", "HEAD"])).out
-      .toString("utf8")
-      .trim() ||
-      "main");
+    (policy
+      ? policy.slice("refs/heads/".length)
+      : (await git.run(["symbolic-ref", "--quiet", "--short", "HEAD"])).out
+          .toString("utf8")
+          .trim() || "main");
   parseConfig(configTemplate(base), git.root);
   const ref = `refs/heads/${base}`;
   const configPath = join(git.root, "lanes.toml");
@@ -51,16 +64,14 @@ export async function initialize(
     const currentSkill = options.skipSkill
       ? undefined
       : await existing(skillPath);
-    if (
-      currentSkill !== undefined &&
-      /^lanes-skill-version:\s*(?!1\s*$)/m.test(currentSkill)
-    )
+    const frontmatter = currentSkill?.match(
+      /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/,
+    )?.[1];
+    const marker = frontmatter?.match(
+      /^lanes-skill-version:[ \t]*(.*?)[ \t]*$/m,
+    )?.[1];
+    if (marker !== undefined && marker !== "1")
       throw new LanesError("INCOMPATIBLE_SKILL", "Incompatible skill version");
-    const policy = (
-      await git.run(["config", "--local", "--get", "lanes.policyRef"])
-    ).out
-      .toString("utf8")
-      .trim();
     if (policy && policy !== ref)
       throw new LanesError("POLICY_CONFLICT", "Existing policy ref differs");
     if (!options.dryRun) {
@@ -92,16 +103,34 @@ export async function doctor(git: Git): Promise<Record<string, unknown>> {
   try {
     config = await loadConfig(git);
   } catch (e) {
+    if (e instanceof LanesError && e.code === "CANCELLED") throw e;
     issues.push(e instanceof Error ? e.message : "Policy unavailable");
   }
   let actor;
   try {
     actor = await actorFor(git);
   } catch (e) {
+    if (e instanceof LanesError && e.code === "CANCELLED") throw e;
     issues.push(e instanceof Error ? e.message : "Actor unavailable");
   }
-  if (config?.config.provider === "github" && !config.config.repository)
-    issues.push("GitHub repository missing");
+  if (config?.config.provider === "github") {
+    const remote = config.config.remote;
+    const remotes = (await git.exec(["remote"])).split("\n");
+    if (!remote || !remotes.includes(remote))
+      issues.push("Configured GitHub remote is missing");
+    try {
+      const host = new GitHub(config.config.repository!);
+      const token = host.simulated
+        ? process.env.LANES_GITHUB_TEST_TOKEN
+        : (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN);
+      if (!token) issues.push("GitHub token environment variable is missing");
+    } catch (e) {
+      if (e instanceof LanesError && e.code === "CANCELLED") throw e;
+      issues.push(
+        e instanceof Error ? e.message : "GitHub configuration unavailable",
+      );
+    }
+  }
   return {
     ok: issues.length === 0,
     issues,
