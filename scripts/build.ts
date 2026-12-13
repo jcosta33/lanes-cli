@@ -5,7 +5,15 @@ const executable =
 mkdirSync("dist", { recursive: true });
 const build = spawnSync(
   process.execPath,
-  ["build", "--compile", "src/cli.ts", "--outfile", executable],
+  [
+    "build",
+    "--compile",
+    "--no-compile-autoload-dotenv",
+    "--no-compile-autoload-bunfig",
+    "src/cli.ts",
+    "--outfile",
+    executable,
+  ],
   { stdio: "inherit" },
 );
 if (build.status !== 0) process.exit(build.status ?? 1);

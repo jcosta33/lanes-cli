@@ -18,12 +18,17 @@ test("production executable runs Git, policy and state outside the source tree",
             .split(/\r?\n/)[0]!,
         )
       : "/usr/bin:/bin";
-  const env = { ...process.env, PATH: path };
-  const invoke = (command: string, args: string[]) => {
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: path };
+  delete env.LANES_ACTOR;
+  const invoke = (
+    command: string,
+    args: string[],
+    extraEnv: Record<string, string> = {},
+  ) => {
     const result = spawnSync(command, args, {
       cwd: dir,
       encoding: "utf8",
-      env,
+      env: { ...env, ...extraEnv },
     });
     expect(result.status).toBe(0);
     return result.stdout;
@@ -46,6 +51,20 @@ test("production executable runs Git, policy and state outside the source tree",
     git("commit", "-m", "policy");
     expect(lanes("doctor").result.ok).toBe(true);
     expect(lanes("status").result.lanes).toEqual([]);
+    writeFileSync(join(dir, ".env"), "LANES_ACTOR=from-untrusted-env-file\n");
+    expect(lanes("open", "preview", "--dry-run").result.owner).toBe(
+      "smoke@example.com",
+    );
+    expect(
+      lanes("open", "preview", "--dry-run", "--actor", "explicit").result.owner,
+    ).toBe("explicit");
+    expect(
+      JSON.parse(
+        invoke(binary, ["--json", "open", "preview", "--dry-run"], {
+          LANES_ACTOR: "environment",
+        }),
+      ).result.owner,
+    ).toBe("environment");
     expect(lanes("open", "smoke").result.id).toBe("smoke");
     expect(lanes("status").result.lanes[0].id).toBe("smoke");
   } finally {

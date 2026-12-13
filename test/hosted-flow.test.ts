@@ -33,7 +33,8 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     branch = "lanes/feature",
     draft = true,
     merged = false;
-  let mergeSha = "", rejectReview = true;
+  let mergeSha = "",
+    rejectReview = true;
   let check: "missing" | "failure" | "success" = "missing";
   let creates = 0,
     merges = 0;
@@ -90,7 +91,10 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
       if (path === `${prefix}/pulls/1/reviews` && req.method === "GET")
         return json(reviews);
       if (path === `${prefix}/pulls/1/reviews` && req.method === "POST") {
-        if (rejectReview) { rejectReview = false; return json({message:"rejected"}, 422); }
+        if (rejectReview) {
+          rejectReview = false;
+          return json({ message: "rejected" }, 422);
+        }
         const body = (await req.json()) as {
           commit_id: string;
           event: string;
@@ -136,7 +140,17 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
         merges++;
         const tree = git(bare, "rev-parse", `${head}^{tree}`);
         const advanced = git(bare, "rev-parse", `${head}^`);
-        mergeSha = git(bare, "commit-tree", tree, "-p", advanced, "-p", head, "-m", "wrong base");
+        mergeSha = git(
+          bare,
+          "commit-tree",
+          tree,
+          "-p",
+          advanced,
+          "-p",
+          head,
+          "-m",
+          "wrong base",
+        );
         git(bare, "update-ref", "refs/heads/main", mergeSha, base);
         merged = true;
         return json({ message: "interrupted after merge" }, 500);
@@ -186,8 +200,15 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     const prepared = await run({ kind: "review", id: "feature" }, reviewer);
     if (!("evidence" in prepared)) throw new Error("Expected review evidence");
     const signature = prepared.evidence.signature;
-    await expect(run({ kind: "review", id: "feature", verdict: "approve", signature }, reviewer)).rejects.toThrow("HTTP 422");
-    expect(await run({ kind: "recover" }, reviewer)).toMatchObject({recovered:"no-effect"});
+    await expect(
+      run(
+        { kind: "review", id: "feature", verdict: "approve", signature },
+        reviewer,
+      ),
+    ).rejects.toThrow("HTTP 422");
+    expect(await run({ kind: "recover" }, reviewer)).toMatchObject({
+      recovered: "no-effect",
+    });
     await run(
       { kind: "review", id: "feature", verdict: "approve", signature },
       reviewer,
@@ -231,11 +252,25 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     await expect(
       run({ kind: "cleanup", id: "feature" }, owner),
     ).rejects.toThrow("Recover the pending operation");
-    await expect(run({ kind: "recover" }, owner)).rejects.toThrow("does not match reviewed base");
-    await expect(run({ kind: "cleanup", id: "feature" }, owner)).rejects.toThrow("Recover the pending operation");
+    await expect(run({ kind: "recover" }, owner)).rejects.toThrow(
+      "does not match reviewed base",
+    );
+    await expect(
+      run({ kind: "cleanup", id: "feature" }, owner),
+    ).rejects.toThrow("Recover the pending operation");
     const tree = git(bare, "rev-parse", `${head}^{tree}`);
     const wrong = mergeSha;
-    mergeSha = git(bare, "commit-tree", tree, "-p", base, "-p", head, "-m", "correct merge");
+    mergeSha = git(
+      bare,
+      "commit-tree",
+      tree,
+      "-p",
+      base,
+      "-p",
+      head,
+      "-m",
+      "correct merge",
+    );
     git(bare, "update-ref", "refs/heads/main", mergeSha, wrong);
     const recoveredMerge = await run({ kind: "recover" }, owner);
     expect("recovered" in recoveredMerge && recoveredMerge.recovered).toBe(

@@ -189,7 +189,11 @@ try {
     else {
       for (const [key, value] of Object.entries(result)) {
         if (key === "patch" && typeof value === "string") {
-          console.log("Patch:\n" + value);
+          console.log(
+            "patchEncoding" in result && result.patchEncoding === "base64"
+              ? "Patch (base64):\n" + value
+              : "Patch:\n" + value,
+          );
         } else if (typeof value === "object" && value !== null)
           console.log(`${key}: ${JSON.stringify(value, null, 2)}`);
         else console.log(`${key}: ${String(value)}`);
