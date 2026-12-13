@@ -78,7 +78,37 @@ export async function open(ctx: Context, id: string, parent?: string): Promise<R
     complete(ctx);
     return plan;
 }
-export async function claim(ctx: Context, id: string): Promise<Record<string, unknown>> { const lane = laneFor(ctx, id); active(lane); await assertOwner(ctx, lane); await assertCheckout(ctx, lane); return { action: 'claim', id, owner: lane.owner, ...(ctx.options.dryRun ? { dryRun: true } : {}) }; }
+export async function claim(ctx: Context, id: string): Promise<Record<string, unknown>> {
+    if (Object.hasOwn(ctx.state.lanes, id)) {
+        const lane = laneFor(ctx, id);
+        active(lane);
+        await assertOwner(ctx, lane);
+        await assertCheckout(ctx, lane);
+        return { action: 'claim', id, owner: lane.owner, ...(ctx.options.dryRun ? { dryRun: true } : {}) };
+    }
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) fail('Lane ID must be a lowercase slug');
+    if (ctx.state.pending) fail('An operation requires recovery');
+    const owner = await actorFor(ctx.git, ctx.options.actor);
+    if (ctx.config.owners.length && !ctx.config.owners.includes(owner)) fail('Actor is not an authorized owner');
+    if (Object.values(ctx.state.lanes).filter(l => l.phase === 'active').length >= ctx.config.maxActive) fail('Active lane limit reached');
+    const branch = ctx.config.branchPrefix + id;
+    if ((await ctx.git.run(['check-ref-format', '--branch', branch])).code !== 0) fail('Invalid branch name');
+    const path = destination(resolve(ctx.config.worktreeRoot, id));
+    if (path === resolve(ctx.git.root)) fail('Cannot claim primary checkout');
+    if (Object.values(ctx.state.lanes).some(l => l.branch === branch || resolve(l.path) === path)) fail('Branch or path belongs to another lane');
+    const trees = await ctx.git.worktrees();
+    const matching = trees.filter(w => resolve(w.path) === path || w.branch === `refs/heads/${branch}`);
+    if (matching.length !== 1 || resolve(matching[0]!.path) !== path || matching[0]!.branch !== `refs/heads/${branch}` || matching[0]!.prunable) fail('No eligible isolated worktree at the configured path');
+    const lane: Lane = { id, branch, path, owner, target: { ref: '', sha: '' }, phase: 'active', reviews: [] };
+    const head = await assertCheckout(ctx, lane, true);
+    lane.target = await currentTarget(ctx, lane);
+    if (!(await ctx.git.isAncestor(lane.target.sha, head))) fail('Worktree does not contain the current base');
+    const result = { action: 'claim', id, owner, path, branch, target: lane.target, head };
+    if (ctx.options.dryRun) return { ...result, dryRun: true };
+    ctx.state.lanes[id] = lane;
+    ctx.save();
+    return result;
+}
 export async function sync(ctx: Context, id: string): Promise<Record<string, unknown>> { const lane = laneFor(ctx, id); active(lane); await assertOwner(ctx, lane); if (ctx.state.pending)
     fail('An operation requires recovery'); const before = await assertCheckout(ctx, lane, true); await fetchBase(ctx, lane); const target = await currentTarget(ctx, lane); const result = { action: 'sync', id, before, target }; if (ctx.options.dryRun)
     return { ...result, dryRun: true, fetchPlanned: ctx.config.provider === 'github' && (!lane.parent || laneFor(ctx, lane.parent).phase !== 'active'), targetSource: 'cached' }; begin(ctx, { kind: 'sync', laneId: id, before, target }); if (!(await ctx.git.isAncestor(target.sha, before))) {
