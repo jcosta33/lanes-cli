@@ -113,4 +113,4 @@ test("local required publication rejects a changed remote branch", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30000);

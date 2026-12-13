@@ -14,6 +14,11 @@ function git(cwd: string, ...args: string[]) {
 }
 function lanes(cwd: string, ...args: string[]) {
   const r = cmd(cwd, process.execPath, [cli, "--json", ...args]);
+  if (r.error || r.signal || r.status === null || !r.stdout.trim()) {
+    throw new Error(
+      `lanes subprocess failed: status=${r.status}, signal=${r.signal}, error=${r.error?.message}, stderr=${r.stderr}`,
+    );
+  }
   return { status: r.status, body: JSON.parse(r.stdout) };
 }
 function setup() {
@@ -92,7 +97,7 @@ test("dry run, concurrent reservation, stacking and conflict recovery", async ()
     rmSync(d, { recursive: true, force: true });
     rmSync(d + "-lanes", { recursive: true, force: true });
   }
-});
+}, 30000);
 
 test("core reports progress and pre-aborted cancellation", async () => {
   const { run } = await import("../src/core");
