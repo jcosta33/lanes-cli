@@ -1,55 +1,127 @@
-import { discoverGit } from './git';
-import { loadConfig } from './config';
-import { initialize,doctor } from './bootstrap';
-import { Store } from './state';
-import { LanesError,checkCancelled,type Options } from './runtime';
-import { status,open,claim,sync,cleanup,recoverLocal } from './lifecycle';
-import { publish,review,checks,merge,recoverDelivery } from './delivery';
-import type { Context } from './context';
+import { discoverGit } from "./git";
+import { loadConfig } from "./config";
+import { initialize, doctor } from "./bootstrap";
+import { Store } from "./state";
+import { LanesError, checkCancelled, type Options } from "./runtime";
+import { status, open, claim, sync, cleanup, recoverLocal } from "./lifecycle";
+import { publish, review, checks, merge, recoverDelivery } from "./delivery";
+import type { Context } from "./context";
 
-export type Command=
-  |{ kind: 'init'; base?: string; skipSkill?: boolean; }|{ kind: 'doctor'|'status'|'recover'; }
-  |{ kind: 'open'; id: string; parent?: string; }|{ kind: 'claim'|'sync'|'checks'|'merge'|'cleanup'; id: string; }
-  |{ kind: 'publish'; id: string; title?: string; body?: string; }
-  |{ kind: 'review'; id: string; verdict?: 'approve'|'request-changes'; signature?: string; body?: string; };
-async function runCommand(command: Command,options: Options): Promise<Record<string,unknown>> {
+export type Command =
+  | { kind: "init"; base?: string; skipSkill?: boolean }
+  | { kind: "doctor" | "status" | "recover" }
+  | { kind: "open"; id: string; parent?: string }
+  | { kind: "claim" | "sync" | "checks" | "merge" | "cleanup"; id: string }
+  | { kind: "publish"; id: string; title?: string; body?: string }
+  | {
+      kind: "review";
+      id: string;
+      verdict?: "approve" | "request-changes";
+      signature?: string;
+      body?: string;
+    };
+export type RunResults = {
+  init: Awaited<ReturnType<typeof initialize>>;
+  doctor: Awaited<ReturnType<typeof doctor>>;
+  status: Awaited<ReturnType<typeof status>>;
+  open: Awaited<ReturnType<typeof open>>;
+  claim: Awaited<ReturnType<typeof claim>>;
+  sync: Awaited<ReturnType<typeof sync>>;
+  cleanup: Awaited<ReturnType<typeof cleanup>>;
+  publish: Awaited<ReturnType<typeof publish>>;
+  review: Awaited<ReturnType<typeof review>>;
+  checks: Awaited<ReturnType<typeof checks>>;
+  merge: Awaited<ReturnType<typeof merge>>;
+  recover:
+    | Awaited<ReturnType<typeof recoverLocal>>
+    | Awaited<ReturnType<typeof recoverDelivery>>
+    | { pending: null; status: Awaited<ReturnType<typeof status>> };
+};
+async function runCommand(command: Command, options: Options) {
   checkCancelled(options.signal);
-  const git=await discoverGit(options.cwd,options.signal);
-  if(command.kind==='init') return initialize(git,{ base: command.base,skipSkill: command.skipSkill,dryRun: options.dryRun });
-  if(command.kind==='doctor') return doctor(git);
-  const store=new Store(git.commonDir,options.signal);
-  const execute=async (state: ReturnType<Store['read']>,save: () => void): Promise<Record<string,unknown>> => {
-    const { config,policyDigest }=await loadConfig(git);
-    const ctx: Context={ git,config,policyDigest,options,state,save };
-    if(state.pending&&!['status','checks','recover'].includes(command.kind)) throw new LanesError('PENDING_OPERATION','Recover the pending operation before making changes',state.pending);
-    switch(command.kind) {
-      case 'status': return status(ctx);
-      case 'open': return open(ctx,command.id,command.parent);
-      case 'claim': return claim(ctx,command.id);
-      case 'sync': return sync(ctx,command.id);
-      case 'cleanup': return cleanup(ctx,command.id);
-      case 'publish': return publish(ctx,command.id,command.title,command.body);
-      case 'review': return review(ctx,command.id,{ verdict: command.verdict,signature: command.signature,body: command.body });
-      case 'checks': return checks(ctx,command.id);
-      case 'merge': return merge(ctx,command.id);
-      case 'recover': if(!state.pending) return { pending: null,status: await status(ctx) }; return ['open','sync','cleanup'].includes(state.pending.kind)? recoverLocal(ctx,state.pending):recoverDelivery(ctx,state.pending);
+  const git = await discoverGit(options.cwd, options.signal);
+  if (command.kind === "init")
+    return initialize(git, {
+      base: command.base,
+      skipSkill: command.skipSkill,
+      dryRun: options.dryRun,
+    });
+  if (command.kind === "doctor") return doctor(git);
+  const store = new Store(git.commonDir, options.signal);
+  const execute = async (
+    state: ReturnType<Store["read"]>,
+    save: () => void,
+  ) => {
+    const { config, policyDigest } = await loadConfig(git);
+    const ctx: Context = { git, config, policyDigest, options, state, save };
+    if (
+      state.pending &&
+      !["status", "checks", "recover"].includes(command.kind)
+    )
+      throw new LanesError(
+        "PENDING_OPERATION",
+        "Recover the pending operation before making changes",
+        state.pending,
+      );
+    switch (command.kind) {
+      case "status":
+        return status(ctx);
+      case "open":
+        return open(ctx, command.id, command.parent);
+      case "claim":
+        return claim(ctx, command.id);
+      case "sync":
+        return sync(ctx, command.id);
+      case "cleanup":
+        return cleanup(ctx, command.id);
+      case "publish":
+        return publish(ctx, command.id, command.title, command.body);
+      case "review":
+        return review(ctx, command.id, {
+          verdict: command.verdict,
+          signature: command.signature,
+          body: command.body,
+        });
+      case "checks":
+        return checks(ctx, command.id);
+      case "merge":
+        return merge(ctx, command.id);
+      case "recover":
+        if (!state.pending) return { pending: null, status: await status(ctx) };
+        return ["open", "sync", "cleanup"].includes(state.pending.kind)
+          ? recoverLocal(ctx, state.pending)
+          : recoverDelivery(ctx, state.pending);
     }
-    throw new LanesError('USAGE','Unknown command');
+    throw new LanesError("USAGE", "Unknown command");
   };
-  const readOnly=command.kind==='status'||command.kind==='checks'||(command.kind==='review'&&!command.verdict);
-  if(readOnly||options.dryRun) return execute(store.read(),() => { throw new LanesError('READ_ONLY','State changes are forbidden in read-only mode'); });
+  const readOnly =
+    command.kind === "status" ||
+    command.kind === "checks" ||
+    (command.kind === "review" && !command.verdict);
+  if (readOnly || options.dryRun)
+    return execute(store.read(), () => {
+      throw new LanesError(
+        "READ_ONLY",
+        "State changes are forbidden in read-only mode",
+      );
+    });
   return store.locked(execute);
 }
 
-export async function run(command: Command,options: Options): Promise<Record<string,unknown>> {
-  const laneId='id' in command? command.id:undefined;
-  const progress=(step: string) => options.onProgress?.({ step,...(laneId? { laneId }:{}) });
+export function run<C extends Command>(
+  command: C,
+  options: Options,
+): Promise<RunResults[C["kind"]]>;
+export async function run(command: Command, options: Options) {
+  const laneId = "id" in command ? command.id : undefined;
+  const progress = (step: string) =>
+    options.onProgress?.({ step, ...(laneId ? { laneId } : {}) });
   progress(`${command.kind}:start`);
   try {
-    const result=await runCommand(command,options);
+    const result = await runCommand(command, options);
     progress(`${command.kind}:complete`);
     return result;
-  } catch(error) {
+  } catch (error) {
     progress(`${command.kind}:failure`);
     throw error;
   }

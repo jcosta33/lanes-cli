@@ -132,7 +132,7 @@ test("installed skill is exact, compatible customizations survive, and incompati
     await initialize(g, {});
     expect(await readFile(path, "utf8")).toBe(skill);
     const custom =
-      "---\nname: lanes\nlanes-skill-version: 1   \n---\nCustomized\n";
+      "---\nname: lanes\n---\n<!-- lanes-skill-version: 1 -->\nCustomized\n";
     await writeFile(path, custom);
     await initialize(g, {});
     expect(await readFile(path, "utf8")).toBe(custom);

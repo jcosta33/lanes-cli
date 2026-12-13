@@ -1,16 +1,69 @@
-import { LanesError, checkCancelled } from './runtime';
+import { LanesError, checkCancelled } from "./runtime";
 
-export type Pull = { number: number; url: string; branch: string; base: string; head: string; baseHead: string; headRepository: string; baseRepository: string; author: string; state: 'open' | 'closed'; merged: boolean; mergeSha?: string; draft: boolean };
-export type HostedReview = { reviewer: string; association: string; head: string; state: string; body: string };
-export type HostedCheck = { name: string; source: 'check-run' | 'status'; state: 'pass' | 'pending' | 'fail' };
+export type Pull = {
+  number: number;
+  url: string;
+  branch: string;
+  base: string;
+  head: string;
+  baseHead: string;
+  headRepository: string;
+  baseRepository: string;
+  author: string;
+  state: "open" | "closed";
+  merged: boolean;
+  mergeSha?: string;
+  draft: boolean;
+};
+export type HostedReview = {
+  reviewer: string;
+  association: string;
+  head: string;
+  state: string;
+  body: string;
+};
+export type HostedCheck = {
+  name: string;
+  source: "check-run" | "status";
+  state: "pass" | "pending" | "fail";
+};
 type Obj = Record<string, unknown>;
-const object = (v: unknown): Obj => { if (!v || typeof v !== 'object' || Array.isArray(v)) throw new LanesError('github_response', 'Malformed GitHub response'); return v as Obj; };
-const string = (v: unknown): string => { if (typeof v !== 'string' || !v) throw new LanesError('github_response', 'Malformed GitHub response'); return v; };
-const text = (v: unknown): string => { if (typeof v !== 'string') throw new LanesError('github_response', 'Malformed GitHub response'); return v; };
-const number = (v: unknown): number => { if (!Number.isSafeInteger(v) || (v as number) < 1) throw new LanesError('github_response', 'Malformed GitHub response'); return v as number; };
-const bool = (v: unknown): boolean => { if (typeof v !== 'boolean') throw new LanesError('github_response', 'Malformed GitHub response'); return v; };
-const array = (v: unknown): unknown[] => { if (!Array.isArray(v)) throw new LanesError('github_response', 'Malformed GitHub response'); return v; };
-const sha = (v: unknown): string => { const s = string(v); if (!/^[a-f0-9]{40}$/i.test(s)) throw new LanesError('github_response', 'Malformed GitHub revision'); return s; };
+const object = (v: unknown): Obj => {
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v as Obj;
+};
+const string = (v: unknown): string => {
+  if (typeof v !== "string" || !v)
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v;
+};
+const text = (v: unknown): string => {
+  if (typeof v !== "string")
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v;
+};
+const number = (v: unknown): number => {
+  if (!Number.isSafeInteger(v) || (v as number) < 1)
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v as number;
+};
+const bool = (v: unknown): boolean => {
+  if (typeof v !== "boolean")
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v;
+};
+const array = (v: unknown): unknown[] => {
+  if (!Array.isArray(v))
+    throw new LanesError("github_response", "Malformed GitHub response");
+  return v;
+};
+const sha = (v: unknown): string => {
+  const s = string(v);
+  if (!/^[a-f0-9]{40}$/i.test(s))
+    throw new LanesError("github_response", "Malformed GitHub revision");
+  return s;
+};
 const enc = (s: string) => encodeURIComponent(s);
 
 export class GitHub {
@@ -21,119 +74,461 @@ export class GitHub {
   private readonly signal?: AbortSignal;
   private readonly fetcher: typeof fetch;
   private readonly token?: string;
-  constructor(repository: string, opts: { signal?: AbortSignal; fetcher?: typeof fetch; apiUrl?: string; token?: string } = {}) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || repository.split('/').some(x => x === '.' || x === '..')) throw new LanesError('github_config', 'Invalid GitHub repository');
-    this.repo = repository; this.owner = repository.split('/')[0]!;
-    let api: URL; try { api = new URL(opts.apiUrl ?? process.env.LANES_GITHUB_API_URL ?? 'https://api.github.com/'); } catch { throw new LanesError('github_config', 'Invalid GitHub API URL'); }
-    const loopback = api.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(api.hostname);
-    if ((!loopback && !(api.protocol === 'https:' && api.hostname === 'api.github.com' && !api.port)) || api.username || api.password || api.search || api.hash || api.pathname !== '/') throw new LanesError('github_config', 'Unsupported GitHub API URL');
-    this.api = api; this.simulated = loopback; this.signal = opts.signal; this.fetcher = opts.fetcher ?? fetch; this.token = opts.token ?? (loopback ? process.env.LANES_GITHUB_TEST_TOKEN : process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN);
+  constructor(
+    repository: string,
+    opts: {
+      signal?: AbortSignal;
+      fetcher?: typeof fetch;
+      apiUrl?: string;
+      token?: string;
+    } = {},
+  ) {
+    if (
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
+      repository.split("/").some((x) => x === "." || x === "..")
+    )
+      throw new LanesError("github_config", "Invalid GitHub repository");
+    this.repo = repository;
+    this.owner = repository.split("/")[0]!;
+    let api: URL;
+    try {
+      api = new URL(
+        opts.apiUrl ??
+          process.env.LANES_GITHUB_API_URL ??
+          "https://api.github.com/",
+      );
+    } catch {
+      throw new LanesError("github_config", "Invalid GitHub API URL");
+    }
+    const loopback =
+      api.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(api.hostname);
+    if (
+      (!loopback &&
+        !(
+          api.protocol === "https:" &&
+          api.hostname === "api.github.com" &&
+          !api.port
+        )) ||
+      api.username ||
+      api.password ||
+      api.search ||
+      api.hash ||
+      api.pathname !== "/"
+    )
+      throw new LanesError("github_config", "Unsupported GitHub API URL");
+    this.api = api;
+    this.simulated = loopback;
+    this.signal = opts.signal;
+    this.fetcher = opts.fetcher ?? fetch;
+    this.token =
+      opts.token ??
+      (loopback
+        ? process.env.LANES_GITHUB_TEST_TOKEN
+        : (process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN));
   }
-  private get root(): string { return `repos/${this.repo.split('/').map(enc).join('/')}`; }
-  private async request(path: string, method = 'GET', body?: unknown): Promise<unknown> {
+  private get root(): string {
+    return `repos/${this.repo.split("/").map(enc).join("/")}`;
+  }
+  private async request(
+    path: string,
+    method = "GET",
+    body?: unknown,
+  ): Promise<unknown> {
     checkCancelled(this.signal);
-    if (!this.token) throw new LanesError('github_auth', 'GitHub token required');
-    const headers: Record<string, string> = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${this.token}`, 'X-GitHub-Api-Version': '2022-11-28' };
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (!this.token)
+      throw new LanesError("github_auth", "GitHub token required");
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${this.token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
-    try { response = await this.fetcher(new URL(path, this.api), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error', signal: this.signal }); }
-    catch { checkCancelled(this.signal); throw new LanesError('github_transport', 'GitHub request failed'); }
-    if (!response.ok) throw new LanesError(response.status === 401 || response.status === 403 ? 'github_auth' : 'github_http', `GitHub request failed (HTTP ${response.status})`);
-    try { return await response.json(); } catch { throw new LanesError('github_response', 'Malformed GitHub response'); }
+    try {
+      response = await this.fetcher(new URL(path, this.api), {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: "error",
+        signal: this.signal,
+      });
+    } catch {
+      checkCancelled(this.signal);
+      throw new LanesError("github_transport", "GitHub request failed");
+    }
+    if (!response.ok)
+      throw new LanesError(
+        response.status === 401 || response.status === 403
+          ? "github_auth"
+          : "github_http",
+        `GitHub request failed (HTTP ${response.status})`,
+      );
+    try {
+      return await response.json();
+    } catch {
+      throw new LanesError("github_response", "Malformed GitHub response");
+    }
   }
-  private async pages(path: string, field?: string, validate?: (data: Obj) => void): Promise<unknown[]> {
+  private async pages(
+    path: string,
+    field?: string,
+    validate?: (data: Obj) => void,
+  ): Promise<unknown[]> {
     const result: unknown[] = [];
     for (let page = 1; page <= 1000; page++) {
-      const data = await this.request(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+      const data = await this.request(
+        `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`,
+      );
       if (validate) validate(object(data));
-      const items = array(field ? object(data)[field] : data); result.push(...items);
+      const items = array(field ? object(data)[field] : data);
+      result.push(...items);
       if (items.length < 100) return result;
     }
-    throw new LanesError('github_response', 'GitHub pagination limit exceeded');
+    throw new LanesError("github_response", "GitHub pagination limit exceeded");
   }
   private parsePull(raw: unknown): Pull {
-    const p = object(raw), h = object(p.head), b = object(p.base), hr = object(h.repo), br = object(b.repo), user = object(p.user);
-    const state = string(p.state); if (state !== 'open' && state !== 'closed') throw new LanesError('github_response', 'Malformed GitHub pull state');
-    const url = string(p.html_url), n = number(p.number), headRepository = string(hr.full_name), baseRepository = string(br.full_name);
-    let parsed: URL; try { parsed = new URL(url); } catch { throw new LanesError('github_response', 'Malformed GitHub pull URL'); }
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'github.com' || parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname.toLowerCase() !== `/${this.repo}/pull/${n}`.toLowerCase() || baseRepository.toLowerCase() !== this.repo.toLowerCase()) throw new LanesError('github_response', 'GitHub pull identity mismatch');
-    const merged = bool(p.merged); const mergeSha = p.merge_commit_sha == null ? undefined : sha(p.merge_commit_sha);
-    return { number: n, url, branch: string(h.ref), base: string(b.ref), head: sha(h.sha), baseHead: sha(b.sha), headRepository, baseRepository, author: string(user.login), state, merged, mergeSha, draft: bool(p.draft) };
+    const p = object(raw),
+      h = object(p.head),
+      b = object(p.base),
+      hr = object(h.repo),
+      br = object(b.repo),
+      user = object(p.user);
+    const state = string(p.state);
+    if (state !== "open" && state !== "closed")
+      throw new LanesError("github_response", "Malformed GitHub pull state");
+    const url = string(p.html_url),
+      n = number(p.number),
+      headRepository = string(hr.full_name),
+      baseRepository = string(br.full_name);
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new LanesError("github_response", "Malformed GitHub pull URL");
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.hostname !== "github.com" ||
+      parsed.port ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.pathname.toLowerCase() !==
+        `/${this.repo}/pull/${n}`.toLowerCase() ||
+      baseRepository.toLowerCase() !== this.repo.toLowerCase()
+    )
+      throw new LanesError("github_response", "GitHub pull identity mismatch");
+    const merged = bool(p.merged);
+    const mergeSha =
+      p.merge_commit_sha == null ? undefined : sha(p.merge_commit_sha);
+    return {
+      number: n,
+      url,
+      branch: string(h.ref),
+      base: string(b.ref),
+      head: sha(h.sha),
+      baseHead: sha(b.sha),
+      headRepository,
+      baseRepository,
+      author: string(user.login),
+      state,
+      merged,
+      mergeSha,
+      draft: bool(p.draft),
+    };
   }
-  async pull(n: number): Promise<Pull> { number(n); const p = this.parsePull(await this.request(`${this.root}/pulls/${n}`)); if (p.number !== n) throw new LanesError('github_response', 'GitHub pull identity mismatch'); return p; }
+  async pull(n: number): Promise<Pull> {
+    number(n);
+    const p = this.parsePull(await this.request(`${this.root}/pulls/${n}`));
+    if (p.number !== n)
+      throw new LanesError("github_response", "GitHub pull identity mismatch");
+    return p;
+  }
   async findPull(branch: string): Promise<Pull | undefined> {
-    const entries = await this.pages(`${this.root}/pulls?state=open&head=${enc(`${this.owner}:${branch}`)}`);
-    if (entries.length > 1) throw new LanesError('github_ambiguous', 'Multiple matching pull requests');
+    const entries = await this.pages(
+      `${this.root}/pulls?state=open&head=${enc(`${this.owner}:${branch}`)}`,
+    );
+    if (entries.length > 1)
+      throw new LanesError(
+        "github_ambiguous",
+        "Multiple matching pull requests",
+      );
     if (!entries.length) return undefined;
     const p = await this.pull(number(object(entries[0]).number));
-    if (p.state !== 'open' || p.branch !== branch || p.headRepository.toLowerCase() !== this.repo.toLowerCase()) throw new LanesError('github_response', 'GitHub pull identity mismatch');
+    if (
+      p.state !== "open" ||
+      p.branch !== branch ||
+      p.headRepository.toLowerCase() !== this.repo.toLowerCase()
+    )
+      throw new LanesError("github_response", "GitHub pull identity mismatch");
     return p;
   }
-  async publish(input: { branch: string; base: string; head: string; title?: string; body?: string; number?: number }): Promise<Pull> {
-    sha(input.head); string(input.branch); string(input.base); if (input.title !== undefined) string(input.title);
-    const existing = input.number === undefined ? await this.findPull(input.branch) : await this.pull(input.number);
+  async publish(input: {
+    branch: string;
+    base: string;
+    head: string;
+    title?: string;
+    body?: string;
+    number?: number;
+  }): Promise<Pull> {
+    sha(input.head);
+    string(input.branch);
+    string(input.base);
+    if (input.title !== undefined) string(input.title);
+    const existing =
+      input.number === undefined
+        ? await this.findPull(input.branch)
+        : await this.pull(input.number);
     if (existing) {
-      if (existing.state !== 'open' || existing.branch !== input.branch || existing.head !== input.head || existing.headRepository.toLowerCase() !== this.repo.toLowerCase()) throw new LanesError('github_identity', 'Existing pull request does not match');
-      const current = object(await this.request(`${this.root}/pulls/${existing.number}`));
-      const changes: Obj = {}; if (input.title !== undefined && text(current.title) !== input.title) changes.title = input.title; if (existing.base !== input.base) changes.base = input.base; if (input.body !== undefined && (current.body ?? '') !== input.body) changes.body = input.body;
-      if (Object.keys(changes).length) await this.request(`${this.root}/pulls/${existing.number}`, 'PATCH', changes);
+      if (
+        existing.state !== "open" ||
+        existing.branch !== input.branch ||
+        existing.head !== input.head ||
+        existing.headRepository.toLowerCase() !== this.repo.toLowerCase()
+      )
+        throw new LanesError(
+          "github_identity",
+          "Existing pull request does not match",
+        );
+      const current = object(
+        await this.request(`${this.root}/pulls/${existing.number}`),
+      );
+      const changes: Obj = {};
+      if (input.title !== undefined && text(current.title) !== input.title)
+        changes.title = input.title;
+      if (existing.base !== input.base) changes.base = input.base;
+      if (input.body !== undefined && (current.body ?? "") !== input.body)
+        changes.body = input.body;
+      if (Object.keys(changes).length)
+        await this.request(
+          `${this.root}/pulls/${existing.number}`,
+          "PATCH",
+          changes,
+        );
       const updated = await this.pull(existing.number);
-      if (updated.branch !== input.branch || updated.base !== input.base || updated.head !== input.head || updated.headRepository.toLowerCase() !== this.repo.toLowerCase() || updated.state !== 'open') throw new LanesError('github_identity', 'Updated pull request does not match');
+      if (
+        updated.branch !== input.branch ||
+        updated.base !== input.base ||
+        updated.head !== input.head ||
+        updated.headRepository.toLowerCase() !== this.repo.toLowerCase() ||
+        updated.state !== "open"
+      )
+        throw new LanesError(
+          "github_identity",
+          "Updated pull request does not match",
+        );
       return updated;
     }
-    if (input.number !== undefined) throw new LanesError('github_identity', 'Pull request not found');
-    const created = object(await this.request(`${this.root}/pulls`, 'POST', { head: input.branch, base: input.base, title: input.title ?? input.branch, ...(input.body === undefined ? {} : { body: input.body }), draft: true }));
+    if (input.number !== undefined)
+      throw new LanesError("github_identity", "Pull request not found");
+    const created = object(
+      await this.request(`${this.root}/pulls`, "POST", {
+        head: input.branch,
+        base: input.base,
+        title: input.title ?? input.branch,
+        ...(input.body === undefined ? {} : { body: input.body }),
+        draft: true,
+      }),
+    );
     const p = await this.pull(number(created.number));
-    if (p.branch !== input.branch || p.base !== input.base || p.head !== input.head || p.headRepository.toLowerCase() !== this.repo.toLowerCase() || p.state !== 'open' || !p.draft) throw new LanesError('github_identity', 'Created pull request does not match');
+    if (
+      p.branch !== input.branch ||
+      p.base !== input.base ||
+      p.head !== input.head ||
+      p.headRepository.toLowerCase() !== this.repo.toLowerCase() ||
+      p.state !== "open" ||
+      !p.draft
+    )
+      throw new LanesError(
+        "github_identity",
+        "Created pull request does not match",
+      );
     return p;
   }
-  async authenticatedActor(): Promise<string> { return string(object(await this.request('user')).login); }
-  async reviews(n: number): Promise<HostedReview[]> {
-    number(n); const entries = await this.pages(`${this.root}/pulls/${n}/reviews`);
-    return entries.map(raw => { const r = object(raw); return { reviewer: string(object(r.user).login), association: string(r.author_association), head: sha(r.commit_id), state: string(r.state), body: r.body == null ? '' : text(r.body) }; });
+  async authenticatedActor(): Promise<string> {
+    return string(object(await this.request("user")).login);
   }
-  async submitReview(n: number, input: { head: string; verdict: 'approve' | 'request-changes'; body: string }): Promise<HostedReview> {
-    number(n); sha(input.head); text(input.body);
-    if (input.verdict !== 'approve' && input.verdict !== 'request-changes') throw new LanesError('github_input', 'Invalid review verdict');
-    const r = object(await this.request(`${this.root}/pulls/${n}/reviews`, 'POST', { commit_id: input.head, event: input.verdict === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES', body: input.body }));
-    const result = { reviewer: string(object(r.user).login), association: string(r.author_association), head: sha(r.commit_id), state: string(r.state), body: r.body == null ? '' : text(r.body) };
-    if (result.head !== input.head) throw new LanesError('github_identity', 'Review revision mismatch'); return result;
+  async reviews(n: number): Promise<HostedReview[]> {
+    number(n);
+    const entries = await this.pages(`${this.root}/pulls/${n}/reviews`);
+    return entries.map((raw) => {
+      const r = object(raw);
+      return {
+        reviewer: string(object(r.user).login),
+        association: string(r.author_association),
+        head: sha(r.commit_id),
+        state: string(r.state),
+        body: r.body == null ? "" : text(r.body),
+      };
+    });
+  }
+  async submitReview(
+    n: number,
+    input: {
+      head: string;
+      verdict: "approve" | "request-changes";
+      body: string;
+    },
+  ): Promise<HostedReview> {
+    number(n);
+    sha(input.head);
+    text(input.body);
+    if (input.verdict !== "approve" && input.verdict !== "request-changes")
+      throw new LanesError("github_input", "Invalid review verdict");
+    const r = object(
+      await this.request(`${this.root}/pulls/${n}/reviews`, "POST", {
+        commit_id: input.head,
+        event: input.verdict === "approve" ? "APPROVE" : "REQUEST_CHANGES",
+        body: input.body,
+      }),
+    );
+    const result = {
+      reviewer: string(object(r.user).login),
+      association: string(r.author_association),
+      head: sha(r.commit_id),
+      state: string(r.state),
+      body: r.body == null ? "" : text(r.body),
+    };
+    if (result.head !== input.head)
+      throw new LanesError("github_identity", "Review revision mismatch");
+    return result;
   }
   async checks(head: string): Promise<HostedCheck[]> {
     sha(head);
-    const runs = await this.pages(`${this.root}/commits/${enc(head)}/check-runs?filter=latest`, 'check_runs');
-    const statuses = await this.pages(`${this.root}/commits/${enc(head)}/status`, 'statuses', data => {
-      if (sha(data.sha) !== head) throw new LanesError('github_identity', 'Status revision mismatch');
-    });
-    return [...runs.map(raw => { const r = object(raw), status = string(r.status); if (sha(r.head_sha) !== head) throw new LanesError('github_identity', 'Check revision mismatch'); const conclusion = r.conclusion; return { name: string(r.name), source: 'check-run' as const, state: status !== 'completed' ? 'pending' as const : conclusion === 'success' ? 'pass' as const : 'fail' as const }; }), ...statuses.map(raw => { const s = object(raw), state = string(s.state); return { name: string(s.context), source: 'status' as const, state: state === 'success' ? 'pass' as const : state === 'pending' ? 'pending' as const : 'fail' as const }; })];
+    const runs = await this.pages(
+      `${this.root}/commits/${enc(head)}/check-runs?filter=latest`,
+      "check_runs",
+    );
+    const statuses = await this.pages(
+      `${this.root}/commits/${enc(head)}/status`,
+      "statuses",
+      (data) => {
+        if (sha(data.sha) !== head)
+          throw new LanesError("github_identity", "Status revision mismatch");
+      },
+    );
+    return [
+      ...runs.map((raw) => {
+        const r = object(raw),
+          status = string(r.status);
+        if (sha(r.head_sha) !== head)
+          throw new LanesError("github_identity", "Check revision mismatch");
+        const conclusion = r.conclusion;
+        return {
+          name: string(r.name),
+          source: "check-run" as const,
+          state:
+            status !== "completed"
+              ? ("pending" as const)
+              : conclusion === "success"
+                ? ("pass" as const)
+                : ("fail" as const),
+        };
+      }),
+      ...statuses.map((raw) => {
+        const s = object(raw),
+          state = string(s.state);
+        return {
+          name: string(s.context),
+          source: "status" as const,
+          state:
+            state === "success"
+              ? ("pass" as const)
+              : state === "pending"
+                ? ("pending" as const)
+                : ("fail" as const),
+        };
+      }),
+    ];
   }
-  async branchHead(branch: string): Promise<string> { return sha(object(object(await this.request(`${this.root}/branches/${enc(branch)}`)).commit).sha); }
+  async branchHead(branch: string): Promise<string> {
+    return sha(
+      object(
+        object(await this.request(`${this.root}/branches/${enc(branch)}`))
+          .commit,
+      ).sha,
+    );
+  }
   async requireStrictBase(branch: string): Promise<void> {
-    const p = object(await this.request(`${this.root}/branches/${enc(branch)}/protection`));
+    const p = object(
+      await this.request(`${this.root}/branches/${enc(branch)}/protection`),
+    );
     const checks = object(p.required_status_checks);
-    const contexts = Array.isArray(checks.contexts) ? checks.contexts.map(string) : [];
-    const required = Array.isArray(checks.checks) ? checks.checks.map(item => string(object(item).context)) : [];
-    if (checks.strict !== true || object(p.enforce_admins).enabled !== true || (contexts.length === 0 && required.length === 0)) {
-      throw new LanesError('github_protection', 'Strict base protection with required checks including administrators is required');
+    const contexts = Array.isArray(checks.contexts)
+      ? checks.contexts.map(string)
+      : [];
+    const required = Array.isArray(checks.checks)
+      ? checks.checks.map((item) => string(object(item).context))
+      : [];
+    if (
+      checks.strict !== true ||
+      object(p.enforce_admins).enabled !== true ||
+      (contexts.length === 0 && required.length === 0)
+    ) {
+      throw new LanesError(
+        "github_protection",
+        "Strict base protection with required checks including administrators is required",
+      );
     }
   }
-  async merge(n: number, head: string, strategy: 'merge' | 'squash' | 'rebase', expected: { base: string; baseHead: string }): Promise<{ sha: string }> {
+  async merge(
+    n: number,
+    head: string,
+    strategy: "merge" | "squash" | "rebase",
+    expected: { base: string; baseHead: string },
+  ): Promise<{ sha: string }> {
     number(n);
     sha(head);
     sha(expected.baseHead);
     string(expected.base);
-    if (!['merge', 'squash', 'rebase'].includes(strategy)) throw new LanesError('github_input', 'Invalid merge strategy');
+    if (!["merge", "squash", "rebase"].includes(strategy))
+      throw new LanesError("github_input", "Invalid merge strategy");
     const p = await this.pull(n);
-    if (p.state !== 'open' || p.draft || p.head !== head) throw new LanesError('github_identity', 'Pull request is not eligible for merge');
-    if (p.base !== expected.base || p.baseHead !== expected.baseHead || p.headRepository.toLowerCase() !== this.repo.toLowerCase()) {
-      throw new LanesError('github_identity', 'Pull request base or repository changed');
+    if (p.state !== "open" || p.draft || p.head !== head)
+      throw new LanesError(
+        "github_identity",
+        "Pull request is not eligible for merge",
+      );
+    if (
+      p.base !== expected.base ||
+      p.baseHead !== expected.baseHead ||
+      p.headRepository.toLowerCase() !== this.repo.toLowerCase()
+    ) {
+      throw new LanesError(
+        "github_identity",
+        "Pull request base or repository changed",
+      );
     }
     await this.requireStrictBase(expected.base);
     const current = await this.pull(n);
-    if (current.state !== 'open' || current.draft || current.branch !== p.branch || current.head !== head || current.base !== expected.base || current.baseHead !== expected.baseHead || current.headRepository.toLowerCase() !== this.repo.toLowerCase() || await this.branchHead(expected.base) !== expected.baseHead) {
-      throw new LanesError('github_identity', 'Pull request or base changed before merge');
+    if (
+      current.state !== "open" ||
+      current.draft ||
+      current.branch !== p.branch ||
+      current.head !== head ||
+      current.base !== expected.base ||
+      current.baseHead !== expected.baseHead ||
+      current.headRepository.toLowerCase() !== this.repo.toLowerCase() ||
+      (await this.branchHead(expected.base)) !== expected.baseHead
+    ) {
+      throw new LanesError(
+        "github_identity",
+        "Pull request or base changed before merge",
+      );
     }
-    const result = object(await this.request(`${this.root}/pulls/${n}/merge`, 'PUT', { sha: head, merge_method: strategy }));
-    if (result.merged !== true) throw new LanesError('github_merge', 'GitHub did not merge the pull request'); return { sha: sha(result.sha) };
+    const result = object(
+      await this.request(`${this.root}/pulls/${n}/merge`, "PUT", {
+        sha: head,
+        merge_method: strategy,
+      }),
+    );
+    if (result.merged !== true)
+      throw new LanesError(
+        "github_merge",
+        "GitHub did not merge the pull request",
+      );
+    return { sha: sha(result.sha) };
   }
 }

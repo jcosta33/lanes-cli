@@ -33,7 +33,7 @@ async function existing(path: string): Promise<string | undefined> {
 export async function initialize(
   git: Git,
   options: { base?: string; skipSkill?: boolean; dryRun?: boolean },
-): Promise<Record<string, unknown>> {
+) {
   const policyResult = await git.run([
     "config",
     "--local",
@@ -67,9 +67,11 @@ export async function initialize(
     const frontmatter = currentSkill?.match(
       /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/,
     )?.[1];
-    const marker = frontmatter?.match(
-      /^lanes-skill-version:[ \t]*(.*?)[ \t]*$/m,
-    )?.[1];
+    const marker =
+      currentSkill?.match(
+        /^<!-- lanes-skill-version:[ \t]*(.*?)[ \t]*-->$/m,
+      )?.[1] ??
+      frontmatter?.match(/^lanes-skill-version:[ \t]*(.*?)[ \t]*$/m)?.[1];
     if (marker !== undefined && marker !== "1")
       throw new LanesError("INCOMPATIBLE_SKILL", "Incompatible skill version");
     if (policy && policy !== ref)
@@ -96,7 +98,7 @@ export async function initialize(
   if (options.dryRun) return perform();
   return new Store(git.commonDir, git.signal).locked(async () => perform());
 }
-export async function doctor(git: Git): Promise<Record<string, unknown>> {
+export async function doctor(git: Git) {
   const issues: string[] = [];
   const version = await git.exec(["--version"]);
   let config;
