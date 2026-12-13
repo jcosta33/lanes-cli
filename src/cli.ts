@@ -1,5 +1,5 @@
 import packageInfo from '../package.json';
-import { run, type Command } from './core';
+import { run,type Command } from './core';
 import { LanesError } from './runtime';
 const help=`lanes — isolated Git delivery lanes
 
@@ -12,23 +12,23 @@ Commands: init, doctor, status, open, claim, sync, publish, review, checks, merg
   claim|sync|checks|merge|cleanup ID
 Global: --repo PATH  --actor ACTOR  --dry-run  --json  --non-interactive  --help  --version
 `;
-function parse(args:string[]):{command?:Command;cwd:string;actor?:string;dryRun:boolean;json:boolean;help:boolean;version:boolean} {
- const flags=new Map<string,string|boolean>(); const positional:string[]=[];
- const values=new Set(['repo','actor','base','parent','title','body','verdict','signature']);
- const booleans=new Set(['json','dry-run','non-interactive','help','version','skip-skill']);
- for(let i=0;i<args.length;i++){const arg=args[i]!; if(arg.startsWith('--')){const name=arg.slice(2);if(!values.has(name)&&!booleans.has(name))throw new LanesError('USAGE',`Unknown option: ${arg}`);if(flags.has(name))throw new LanesError('USAGE',`Duplicate option: ${arg}`);if(values.has(name)){const v=args[++i];if(!v||v.startsWith('--'))throw new LanesError('USAGE',`Missing value for ${arg}`);flags.set(name,v);}else flags.set(name,true);}else if(arg.startsWith('-'))throw new LanesError('USAGE',`Unknown option: ${arg}`);else positional.push(arg);}
- const str=(k:string)=>flags.get(k) as string|undefined;
- const globals=new Set(['repo','actor','dry-run','json','non-interactive','help','version']);
- const kind=positional[0]; const allowed:Record<string,string[]>={init:['base','skip-skill'],doctor:[],status:[],recover:[],open:['parent'],claim:[],sync:[],publish:['title','body'],review:['verdict','signature','body'],checks:[],merge:[],cleanup:[]};
- if(flags.has('help')||flags.has('version')) {if(flags.has('help')&&flags.has('version'))throw new LanesError('USAGE','Choose help or version');if(positional.length||[...flags.keys()].some(k=>!globals.has(k)))throw new LanesError('USAGE','Unexpected arguments');return {cwd:str('repo')??process.cwd(),actor:str('actor'),dryRun:flags.has('dry-run'),json:flags.has('json'),help:flags.has('help'),version:flags.has('version')};}
- if(!kind||!Object.hasOwn(allowed,kind))throw new LanesError('USAGE','Unknown or missing command');
- for(const k of flags.keys())if(!globals.has(k)&&!allowed[kind]!.includes(k))throw new LanesError('USAGE',`Option --${k} is not valid for ${kind}`);
- const needsId=!['init','doctor','status','recover'].includes(kind);if(positional.length!==(needsId?2:1))throw new LanesError('USAGE',needsId?'Exactly one lane ID is required':'Unexpected arguments');
- const id=positional[1]!; let command:Command;
- switch(kind){case 'init':command={kind,base:str('base'),skipSkill:flags.has('skip-skill')};break;case 'doctor':case 'status':case 'recover':command={kind};break;case 'open':command={kind,id,parent:str('parent')};break;case 'publish':command={kind,id,title:str('title'),body:str('body')};break;case 'review':{const v=str('verdict');if(v!==undefined&&v!=='approve'&&v!=='request-changes')throw new LanesError('USAGE','Invalid verdict');if((v&&!str('signature'))||(!v&&str('signature')))throw new LanesError('USAGE','A verdict and signature must be supplied together');command={kind,id,verdict:v,signature:str('signature'),body:str('body')};break;}case 'claim':case 'sync':case 'checks':case 'merge':case 'cleanup':command={kind,id};break;default:throw new LanesError('USAGE','Unknown command');}
- return {command,cwd:str('repo')??process.cwd(),actor:str('actor'),dryRun:flags.has('dry-run'),json:flags.has('json'),help:false,version:false};
+function parse(args: string[]): { command?: Command; cwd: string; actor?: string; dryRun: boolean; json: boolean; help: boolean; version: boolean ;} {
+  const flags=new Map<string,string|boolean>(); const positional: string[]=[];
+  const values=new Set(['repo','actor','base','parent','title','body','verdict','signature']);
+  const booleans=new Set(['json','dry-run','non-interactive','help','version','skip-skill']);
+  for(let i=0;i<args.length;i++) { const arg=args[i]!; if(arg.startsWith('--')) { const name=arg.slice(2); if(!values.has(name)&&!booleans.has(name)) throw new LanesError('USAGE',`Unknown option: ${arg}`); if(flags.has(name)) throw new LanesError('USAGE',`Duplicate option: ${arg}`); if(values.has(name)) { const v=args[++i]; if(!v||v.startsWith('--')) throw new LanesError('USAGE',`Missing value for ${arg}`); flags.set(name,v); } else flags.set(name,true); } else if(arg.startsWith('-')) throw new LanesError('USAGE',`Unknown option: ${arg}`); else positional.push(arg); }
+  const str=(k: string) => flags.get(k) as string|undefined;
+  const globals=new Set(['repo','actor','dry-run','json','non-interactive','help','version']);
+  const kind=positional[0]; const allowed: Record<string,string[]>={ init: ['base','skip-skill'],doctor: [],status: [],recover: [],open: ['parent'],claim: [],sync: [],publish: ['title','body'],review: ['verdict','signature','body'],checks: [],merge: [],cleanup: [] };
+  if(flags.has('help')||flags.has('version')) { if(flags.has('help')&&flags.has('version')) throw new LanesError('USAGE','Choose help or version'); if(positional.length||[...flags.keys()].some(k => !globals.has(k))) throw new LanesError('USAGE','Unexpected arguments'); return { cwd: str('repo')??process.cwd(),actor: str('actor'),dryRun: flags.has('dry-run'),json: flags.has('json'),help: flags.has('help'),version: flags.has('version') }; }
+  if(!kind||!Object.hasOwn(allowed,kind)) throw new LanesError('USAGE','Unknown or missing command');
+  for(const k of flags.keys()) if(!globals.has(k)&&!allowed[kind]!.includes(k)) throw new LanesError('USAGE',`Option --${k} is not valid for ${kind}`);
+  const needsId=!['init','doctor','status','recover'].includes(kind); if(positional.length!==(needsId? 2:1)) throw new LanesError('USAGE',needsId? 'Exactly one lane ID is required':'Unexpected arguments');
+  const id=positional[1]!; let command: Command;
+  switch(kind) { case 'init': command={ kind,base: str('base'),skipSkill: flags.has('skip-skill') }; break; case 'doctor': case 'status': case 'recover': command={ kind }; break; case 'open': command={ kind,id,parent: str('parent') }; break; case 'publish': command={ kind,id,title: str('title'),body: str('body') }; break; case 'review': { const v=str('verdict'); if(v!==undefined&&v!=='approve'&&v!=='request-changes') throw new LanesError('USAGE','Invalid verdict'); if((v&&!str('signature'))||(!v&&str('signature'))) throw new LanesError('USAGE','A verdict and signature must be supplied together'); command={ kind,id,verdict: v,signature: str('signature'),body: str('body') }; break; } case 'claim': case 'sync': case 'checks': case 'merge': case 'cleanup': command={ kind,id }; break; default: throw new LanesError('USAGE','Unknown command'); }
+  return { command,cwd: str('repo')??process.cwd(),actor: str('actor'),dryRun: flags.has('dry-run'),json: flags.has('json'),help: false,version: false };
 }
 const json=process.argv.slice(2).includes('--json'); const controller=new AbortController();
-process.once('SIGINT',()=>controller.abort());process.once('SIGTERM',()=>controller.abort());
-try {const p=parse(process.argv.slice(2));if(p.help) console.log(p.json?JSON.stringify({ok:true,result:{help}}):help);else if(p.version)console.log(p.json?JSON.stringify({ok:true,result:{version:packageInfo.version}}):packageInfo.version);else {const result=await run(p.command!,{cwd:p.cwd,actor:p.actor,dryRun:p.dryRun,signal:controller.signal});if(p.json) console.log(JSON.stringify({ok:true,result})); else { for(const [key,value] of Object.entries(result)) { if(key==='patch' && typeof value==='string') { console.log('Patch:\n'+value); } else if(typeof value==='object' && value!==null) console.log(`${key}: ${JSON.stringify(value,null,2)}`); else console.log(`${key}: ${String(value)}`); } }}}
-catch(e){const err=e instanceof LanesError?e:new LanesError('INTERNAL','Unexpected error');const payload={ok:false,error:{code:err.code,message:err.message,...(err.details===undefined?{}:{details:err.details})}};if(json)console.log(JSON.stringify(payload));else console.error(`${err.code}: ${err.message}`);process.exitCode=1;}
+process.once('SIGINT',() => controller.abort()); process.once('SIGTERM',() => controller.abort());
+try { const p=parse(process.argv.slice(2)); if(p.help) console.log(p.json? JSON.stringify({ ok: true,result: { help } }):help); else if(p.version) console.log(p.json? JSON.stringify({ ok: true,result: { version: packageInfo.version } }):packageInfo.version); else { const result=await run(p.command!,{ cwd: p.cwd,actor: p.actor,dryRun: p.dryRun,signal: controller.signal }); if(p.json) console.log(JSON.stringify({ ok: true,result })); else { for(const [key,value] of Object.entries(result)) { if(key==='patch'&&typeof value==='string') { console.log('Patch:\n'+value); } else if(typeof value==='object'&&value!==null) console.log(`${key}: ${JSON.stringify(value,null,2)}`); else console.log(`${key}: ${String(value)}`); } } } }
+catch(e) { const err=e instanceof LanesError? e:new LanesError('INTERNAL','Unexpected error'); const payload={ ok: false,error: { code: err.code,message: err.message,...(err.details===undefined? {}:{ details: err.details }) } }; if(json) console.log(JSON.stringify(payload)); else console.error(`${err.code}: ${err.message}`); process.exitCode=1; }

@@ -7,7 +7,17 @@
     "noUncheckedIndexedAccess": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "types": ["bun"]
+    "types": [
+      "bun"
+    ]
   },
-  "include": ["experiments/**/*.ts", "experiments/**/*.tsx", "src/**/*.ts", "src/**/*.tsx"]
+  "include": [
+    "experiments/**/*.ts",
+    "experiments/**/*.tsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "scripts/**/*.ts",
+    "probes/**/*.ts",
+    "test/**/*.ts"
+  ]
 }
