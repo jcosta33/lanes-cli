@@ -768,10 +768,10 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
     pending.target
   ) {
     const p = await gh.pull(pending.publication.number);
-    if (p.branch !== lane.branch ||
-        p.base !== pending.target.ref.replace(/^refs\/heads\//, "") ||
-        !eq(p.headRepository, ctx.config.repository!) ||
-        !eq(p.baseRepository, ctx.config.repository!))
+    if (
+      !eq(p.headRepository, ctx.config.repository!) ||
+      !eq(p.baseRepository, ctx.config.repository!)
+    )
       fail("Pull request identity does not match pending review");
     const reviews = await gh.reviews(p.number);
     const operationMarker = `lanes-operation/v1 ${pending.operationId}`;

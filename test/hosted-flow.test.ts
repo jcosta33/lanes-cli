@@ -31,6 +31,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
   let head = "",
     base = "",
     branch = "lanes/feature",
+    baseRef = "main",
     draft = true,
     merged = false;
   let mergeSha = "",
@@ -51,7 +52,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     title: "Feature",
     body: "",
     head: { ref: branch, sha: head, repo: { full_name: "acme/repo" } },
-    base: { ref: "main", sha: base, repo: { full_name: "acme/repo" } },
+    base: { ref: baseRef, sha: base, repo: { full_name: "acme/repo" } },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -199,11 +200,20 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     if (!("evidence" in prepared)) throw new Error("Expected review evidence");
     const signature = prepared.evidence.signature;
     for (const status of [422, 403]) {
-      await expect(run({ kind: "review", id: "feature", verdict: "approve", signature }, reviewer)).rejects.toThrow(`HTTP ${status}`);
+      await expect(
+        run(
+          { kind: "review", id: "feature", verdict: "approve", signature },
+          reviewer,
+        ),
+      ).rejects.toThrow(`HTTP ${status}`);
       const originalBase = base;
       base = head;
-      expect(await run({ kind: "recover" }, reviewer)).toMatchObject({recovered: "no-effect"});
+      if (status === 403) baseRef = "other-base";
+      expect(await run({ kind: "recover" }, reviewer)).toMatchObject({
+        recovered: "no-effect",
+      });
       base = originalBase;
+      baseRef = "main";
     }
     await run(
       { kind: "review", id: "feature", verdict: "approve", signature },
