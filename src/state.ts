@@ -44,7 +44,7 @@ export type Pending = {
   scopeDigest?: string;
   pushDigest?: string;
   priorTip?: string | null;
-  rejectionStatus?: 422;
+  rejectionStatus?: 401 | 403 | 404 | 422;
   mergeStrategy?: "merge" | "squash" | "rebase";
 };
 export type State = {
@@ -151,7 +151,7 @@ function decode(raw: string): State {
           !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(p.priorTip))
       )
         throw 0;
-      if (p.rejectionStatus !== undefined && p.rejectionStatus !== 422) throw 0;
+      if (p.rejectionStatus !== undefined && (typeof p.rejectionStatus !== "number" || ![401, 403, 404, 422].includes(p.rejectionStatus))) throw 0;
       if (
         p.mergeStrategy !== undefined &&
         !["merge", "squash", "rebase"].includes(String(p.mergeStrategy))

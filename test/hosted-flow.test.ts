@@ -34,7 +34,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     draft = true,
     merged = false;
   let mergeSha = "",
-    rejectReview = true;
+    rejectedStatuses = [422, 403];
   let check: "missing" | "failure" | "success" = "missing";
   let creates = 0,
     merges = 0;
@@ -91,10 +91,8 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
       if (path === `${prefix}/pulls/1/reviews` && req.method === "GET")
         return json(reviews);
       if (path === `${prefix}/pulls/1/reviews` && req.method === "POST") {
-        if (rejectReview) {
-          rejectReview = false;
-          return json({ message: "rejected" }, 422);
-        }
+        const rejection = rejectedStatuses.shift();
+        if (rejection) return json({ message: "rejected" }, rejection);
         const body = (await req.json()) as {
           commit_id: string;
           event: string;
@@ -200,15 +198,13 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     const prepared = await run({ kind: "review", id: "feature" }, reviewer);
     if (!("evidence" in prepared)) throw new Error("Expected review evidence");
     const signature = prepared.evidence.signature;
-    await expect(
-      run(
-        { kind: "review", id: "feature", verdict: "approve", signature },
-        reviewer,
-      ),
-    ).rejects.toThrow("HTTP 422");
-    expect(await run({ kind: "recover" }, reviewer)).toMatchObject({
-      recovered: "no-effect",
-    });
+    for (const status of [422, 403]) {
+      await expect(run({ kind: "review", id: "feature", verdict: "approve", signature }, reviewer)).rejects.toThrow(`HTTP ${status}`);
+      const originalBase = base;
+      base = head;
+      expect(await run({ kind: "recover" }, reviewer)).toMatchObject({recovered: "no-effect"});
+      base = originalBase;
+    }
     await run(
       { kind: "review", id: "feature", verdict: "approve", signature },
       reviewer,

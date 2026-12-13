@@ -495,13 +495,13 @@ export async function review(
   } catch (error) {
     if (
       error instanceof LanesError &&
-      error.code === "github_http" &&
+      (error.code === "github_http" || error.code === "github_auth") &&
       typeof error.details === "object" &&
       error.details !== null &&
       "status" in error.details &&
-      error.details.status === 422
+      (error.details.status === 401 || error.details.status === 403 || error.details.status === 404 || error.details.status === 422)
     ) {
-      ctx.state.pending!.rejectionStatus = 422;
+      ctx.state.pending!.rejectionStatus = error.details.status;
       ctx.save();
     }
     throw error;
@@ -768,7 +768,11 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
     pending.target
   ) {
     const p = await gh.pull(pending.publication.number);
-    checkPull(ctx, lane, p, pending.before, pending.target!.sha);
+    if (p.branch !== lane.branch ||
+        p.base !== pending.target.ref.replace(/^refs\/heads\//, "") ||
+        !eq(p.headRepository, ctx.config.repository!) ||
+        !eq(p.baseRepository, ctx.config.repository!))
+      fail("Pull request identity does not match pending review");
     const reviews = await gh.reviews(p.number);
     const operationMarker = `lanes-operation/v1 ${pending.operationId}`;
     const marked = reviews.filter((r) =>
@@ -784,7 +788,7 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
             ? "APPROVED"
             : "CHANGES_REQUESTED"),
     );
-    if (marked.length === 0 && pending.rejectionStatus === 422) {
+    if (marked.length === 0 && pending.rejectionStatus !== undefined) {
       complete(ctx);
       return { recovered: "no-effect" };
     }
