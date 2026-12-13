@@ -41,6 +41,11 @@ export type Pending = {
   publication?: Publication;
   receipt?: Receipt;
   operationId?: string;
+  scopeDigest?: string;
+  pushDigest?: string;
+  priorTip?: string | null;
+  rejectionStatus?: 422;
+  mergeStrategy?: "merge" | "squash" | "rebase";
 };
 export type State = {
   version: 1;
@@ -131,6 +136,12 @@ function decode(raw: string): State {
     if (object(s.pending)) {
       const p = s.pending;
       if (p.before !== undefined && typeof p.before !== "string") throw 0;
+      for (const key of ["scopeDigest", "pushDigest"]) {
+        if (p[key] !== undefined && (typeof p[key] !== "string" || !/^[a-f0-9]{64}$/.test(p[key] as string))) throw 0;
+      }
+      if (p.priorTip !== undefined && p.priorTip !== null && (typeof p.priorTip !== "string" || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(p.priorTip))) throw 0;
+      if (p.rejectionStatus !== undefined && p.rejectionStatus !== 422) throw 0;
+      if (p.mergeStrategy !== undefined && !["merge", "squash", "rebase"].includes(String(p.mergeStrategy))) throw 0;
       if (p.operationId !== undefined && typeof p.operationId !== "string")
         throw 0;
       if (p.publication !== undefined && !publication(p.publication)) throw 0;

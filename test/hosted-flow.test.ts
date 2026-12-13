@@ -33,6 +33,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     branch = "lanes/feature",
     draft = true,
     merged = false;
+  let mergeSha = "", rejectReview = true;
   let check: "missing" | "failure" | "success" = "missing";
   let creates = 0,
     merges = 0;
@@ -43,7 +44,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     html_url: "https://github.com/acme/repo/pull/1",
     state: merged ? "closed" : "open",
     merged,
-    merge_commit_sha: merged ? head : null,
+    merge_commit_sha: merged ? mergeSha : null,
     draft,
     user: { login: "owner" },
     title: "Feature",
@@ -89,6 +90,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
       if (path === `${prefix}/pulls/1/reviews` && req.method === "GET")
         return json(reviews);
       if (path === `${prefix}/pulls/1/reviews` && req.method === "POST") {
+        if (rejectReview) { rejectReview = false; return json({message:"rejected"}, 422); }
         const body = (await req.json()) as {
           commit_id: string;
           event: string;
@@ -132,7 +134,10 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
         };
         expect(body).toEqual({ sha: head, merge_method: "merge" });
         merges++;
-        git(bare, "update-ref", "refs/heads/main", head, base);
+        const tree = git(bare, "rev-parse", `${head}^{tree}`);
+        const advanced = git(bare, "rev-parse", `${head}^`);
+        mergeSha = git(bare, "commit-tree", tree, "-p", advanced, "-p", head, "-m", "wrong base");
+        git(bare, "update-ref", "refs/heads/main", mergeSha, base);
         merged = true;
         return json({ message: "interrupted after merge" }, 500);
       }
@@ -143,6 +148,8 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     process.env.LANES_GITHUB_API_URL = `http://127.0.0.1:${server.port}/`;
     process.env.LANES_GITHUB_TEST_TOKEN = "dummy";
     git(root, "init", "--bare", bare);
+    git(bare, "config", "user.name", "Test");
+    git(bare, "config", "user.email", "test@example.test");
     git(repo, "init", "-b", "main");
     git(repo, "config", "user.name", "Test");
     git(repo, "config", "user.email", "test@example.test");
@@ -179,6 +186,8 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     const prepared = await run({ kind: "review", id: "feature" }, reviewer);
     if (!("evidence" in prepared)) throw new Error("Expected review evidence");
     const signature = prepared.evidence.signature;
+    await expect(run({ kind: "review", id: "feature", verdict: "approve", signature }, reviewer)).rejects.toThrow("HTTP 422");
+    expect(await run({ kind: "recover" }, reviewer)).toMatchObject({recovered:"no-effect"});
     await run(
       { kind: "review", id: "feature", verdict: "approve", signature },
       reviewer,
@@ -222,12 +231,18 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     await expect(
       run({ kind: "cleanup", id: "feature" }, owner),
     ).rejects.toThrow("Recover the pending operation");
+    await expect(run({ kind: "recover" }, owner)).rejects.toThrow("does not match reviewed base");
+    await expect(run({ kind: "cleanup", id: "feature" }, owner)).rejects.toThrow("Recover the pending operation");
+    const tree = git(bare, "rev-parse", `${head}^{tree}`);
+    const wrong = mergeSha;
+    mergeSha = git(bare, "commit-tree", tree, "-p", base, "-p", head, "-m", "correct merge");
+    git(bare, "update-ref", "refs/heads/main", mergeSha, wrong);
     const recoveredMerge = await run({ kind: "recover" }, owner);
     expect("recovered" in recoveredMerge && recoveredMerge.recovered).toBe(
       "merged",
     );
     expect(merges).toBe(1);
-    expect(git(bare, "rev-parse", "refs/heads/main")).toBe(head);
+    expect(git(bare, "rev-parse", "refs/heads/main")).toBe(mergeSha);
     await run({ kind: "cleanup", id: "feature" }, owner);
     expect(existsSync(path)).toBe(false);
     expect(git(repo, "rev-parse", `refs/heads/${branch}`)).toBe(head);

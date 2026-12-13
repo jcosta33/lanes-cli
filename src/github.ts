@@ -163,6 +163,7 @@ export class GitHub {
           ? "github_auth"
           : "github_http",
         `GitHub request failed (HTTP ${response.status})`,
+        { status: response.status },
       );
     try {
       return await response.json();

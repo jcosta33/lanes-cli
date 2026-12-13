@@ -13,6 +13,7 @@ async function command(
     const env = {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      GIT_NO_REPLACE_OBJECTS: "1",
       GCM_INTERACTIVE: "Never",
       GIT_OPTIONAL_LOCKS: "0",
     };

@@ -22,15 +22,78 @@ const hash = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
 const host = (ctx: Context) =>
   new GitHub(ctx.config.repository!, { signal: ctx.options.signal });
+const scopeDigest = (ctx: Context) => hash(JSON.stringify([
+  "lanes-scope/v1", ctx.config.provider, ctx.config.repository?.toLowerCase() ?? null,
+  ctx.config.provider === "github" ? (process.env.LANES_GITHUB_API_URL ?? "https://api.github.com/") : null,
+]));
+const pushDigest = (ctx: Context, remote: string, url: string) =>
+  hash(JSON.stringify(["lanes-push/v1", scopeDigest(ctx), remote, url]));
+async function remoteTip(ctx: Context, url: string, lane: Lane, branch = lane.branch): Promise<string | null> {
+  const ref = `refs/heads/${branch.replace(/^refs\/heads\//, "")}`;
+  const observed = await ctx.git.exec(["ls-remote", "--heads", "--", url, ref], lane.path);
+  if (!observed) return null;
+  const match = /^([a-f0-9]{40}(?:[a-f0-9]{24})?)\t(.+)$/.exec(observed);
+  if (!match || match[2] !== ref) return fail("Remote branch result is ambiguous");
+  return match[1]!;
+}
+type HostedStrategy = "merge" | "squash" | "rebase";
+async function sourceTrees(ctx: Context, base: string, head: string): Promise<{ commits:string[]; trees:string[] }> {
+  const raw = await ctx.git.exec(["rev-list", "--reverse", `${base}..${head}`]);
+  const commits = raw ? raw.split("\n") : [];
+  if (!commits.length) return fail("Rebase requires nonempty linear commits; use merge strategy");
+  let previous = base;
+  const trees:string[] = [];
+  for (const commit of commits) {
+    const parents = (await ctx.git.exec(["rev-list", "--parents", "-n", "1", commit])).split(" ").slice(1);
+    const tree = await ctx.git.exec(["rev-parse", `${commit}^{tree}`]);
+    const priorTree = await ctx.git.exec(["rev-parse", `${previous}^{tree}`]);
+    if (parents.length !== 1 || parents[0] !== previous || tree === priorTree)
+      return fail("Rebase requires nonempty linear commits; use merge strategy");
+    previous = commit;
+    trees.push(tree);
+  }
+  return { commits, trees };
+}
+export async function verifyHostedResult(ctx:Context, lane:Lane, base:string, head:string, result:string, strategy:HostedStrategy, expectedPushDigest:string):Promise<void> {
+  const remote = await assertRemote(ctx, true);
+  const url = await ctx.git.exec(["remote", "get-url", "--push", remote]);
+  if (pushDigest(ctx, remote, url) !== expectedPushDigest) return fail("Merge destination changed");
+  if ((await ctx.git.run(["cat-file", "-e", `${result}^{commit}`])).code !== 0)
+    await ctx.git.exec(["fetch", "--no-tags", "--no-write-fetch-head", "--", url, result]);
+  const reject = ():never => { throw new LanesError("MERGE_RESULT_MISMATCH", "Hosted merge result does not match reviewed base and head"); };
+  const tip = await remoteTip(ctx, url, lane, lane.target.ref);
+  if (!tip) return reject();
+  if ((await ctx.git.run(["cat-file", "-e", `${tip}^{commit}`])).code !== 0)
+    await ctx.git.exec(["fetch", "--no-tags", "--no-write-fetch-head", "--", url, tip]);
+  if (!(await ctx.git.isAncestor(result, tip))) return reject();
+  const resultTree = await ctx.git.exec(["rev-parse", `${result}^{tree}`]);
+  const headTree = await ctx.git.exec(["rev-parse", `${head}^{tree}`]);
+  if (resultTree !== headTree) return reject();
+  const parents = (await ctx.git.exec(["rev-list", "--parents", "-n", "1", result])).split(" ").slice(1);
+  if (strategy === "merge") { if (parents.length !== 2 || parents[0] !== base || parents[1] !== head) return reject(); return; }
+  if (strategy === "squash") { if (parents.length !== 1 || parents[0] !== base) return reject(); return; }
+  const source = await sourceTrees(ctx, base, head);
+  const raw = await ctx.git.exec(["rev-list", "--reverse", `${base}..${result}`]);
+  const commits = raw ? raw.split("\n") : [];
+  if (commits.length !== source.commits.length) return reject();
+  let previous = base;
+  for (let i=0;i<commits.length;i++) {
+    const commit=commits[i]!;
+    const ancestry=(await ctx.git.exec(["rev-list", "--parents", "-n", "1", commit])).split(" ").slice(1);
+    const tree=await ctx.git.exec(["rev-parse", `${commit}^{tree}`]);
+    if (source.commits.includes(commit) || ancestry.length!==1 || ancestry[0]!==previous || tree!==source.trees[i]) return reject();
+    previous=commit;
+  }
+  if (previous !== result) return reject();
+}
 const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const ghActorAllowed = (actor: string, reviewer: string) => eq(actor, reviewer);
 const marker = (signature: string) => `lanes-evidence/v1 ${signature}`;
 const trailer = (body: string, signature: string) =>
   body.split(/\r?\n/).at(-1) === marker(signature);
 async function evidence(
   ctx: Context,
   lane: Lane,
-): Promise<{ evidence: Evidence; patch: string }> {
+): Promise<{ evidence: Evidence; patch: string; patchEncoding?: "base64" }> {
   const { head, target } = await assertCurrent(ctx, lane);
   const mergeBase = await ctx.git.exec(["merge-base", target.sha, head]);
   const diff = await ctx.git.run([
@@ -63,9 +126,12 @@ async function evidence(
       ctx.policyDigest,
     ]),
   );
+  const utf8 = diff.out.toString("utf8");
+  const encoded = !Buffer.from(utf8, "utf8").equals(diff.out);
   return {
     evidence: { head, base: target.sha, mergeBase, patchDigest, signature },
-    patch: diff.out.toString("utf8"),
+    patch: encoded ? diff.out.toString("base64") : utf8,
+    ...(encoded ? { patchEncoding: "base64" as const } : {}),
   };
 }
 function checkPull(
@@ -233,6 +299,8 @@ export async function publish(
     )
       fail("Remote base has advanced");
   }
+  const pushUrl = await ctx.git.exec(["remote", "get-url", "--push", remote]);
+  const priorTip = await remoteTip(ctx, pushUrl, lane);
   if (ctx.options.dryRun)
     return { dryRun: true, head, base: target.sha, remote };
   begin(ctx, {
@@ -241,17 +309,15 @@ export async function publish(
     before: head,
     target,
     operationId: randomUUID(),
+    scopeDigest: scopeDigest(ctx),
+    pushDigest: pushDigest(ctx, remote, pushUrl),
+    priorTip,
   });
   await ctx.git.exec(
-    ["push", "--", remote, `${head}:refs/heads/${lane.branch}`],
+    ["push", "--", pushUrl, `${head}:refs/heads/${lane.branch}`],
     lane.path,
   );
-  const pushUrl = await ctx.git.exec(["remote", "get-url", "--push", remote]);
-  const observed = await ctx.git.exec(
-    ["ls-remote", "--heads", "--", pushUrl, `refs/heads/${lane.branch}`],
-    lane.path,
-  );
-  if (observed !== `${head}\trefs/heads/${lane.branch}`)
+  if (await remoteTip(ctx, pushUrl, lane) !== head)
     fail("Published branch could not be verified");
   let publication: Lane["publication"] = { head, base: target.sha };
   if (ctx.config.provider === "github") {
@@ -337,12 +403,24 @@ export async function review(
       signature: prepared.evidence.signature,
     },
     operationId,
+    scopeDigest: scopeDigest(ctx),
   });
-  const result = await gh.submitReview(p.number, {
-    head: prepared.evidence.head,
-    verdict: input.verdict,
-    body: reviewBody,
-  });
+  let result: Awaited<ReturnType<GitHub["submitReview"]>>;
+  try {
+    result = await gh.submitReview(p.number, {
+      head: prepared.evidence.head,
+      verdict: input.verdict,
+      body: reviewBody,
+    });
+  } catch (error) {
+    if (error instanceof LanesError && error.code === "github_http" &&
+        typeof error.details === "object" && error.details !== null &&
+        "status" in error.details && error.details.status === 422) {
+      ctx.state.pending!.rejectionStatus = 422;
+      ctx.save();
+    }
+    throw error;
+  }
   if (
     !eq(result.reviewer, remoteActor) ||
     result.state.toUpperCase() !==
@@ -411,6 +489,13 @@ export async function merge(ctx: Context, id: string) {
       (descendants && ctx.config.strategy !== "merge"))
   )
     fail("Configured strategy cannot preserve active descendants");
+  let hostedPushDigest: string | undefined;
+  if (ctx.config.provider === "github") {
+    if (ctx.config.strategy === "rebase") await sourceTrees(ctx, ev.base, ev.head);
+    const remote = await assertRemote(ctx, true);
+    const url = await ctx.git.exec(["remote", "get-url", "--push", remote]);
+    hostedPushDigest = pushDigest(ctx, remote, url);
+  }
   const localRef = lane.target.ref.startsWith("refs/heads/")
     ? lane.target.ref
     : `refs/heads/${lane.target.ref}`;
@@ -473,6 +558,9 @@ export async function merge(ctx: Context, id: string) {
     target: lane.target,
     publication: lane.publication,
     operationId: randomUUID(),
+    scopeDigest: scopeDigest(ctx),
+    pushDigest: hostedPushDigest,
+    mergeStrategy: ctx.config.provider === "github" ? ctx.config.strategy as HostedStrategy : undefined,
   });
   await preflight();
   let result: string;
@@ -491,9 +579,13 @@ export async function merge(ctx: Context, id: string) {
       !merged.merged ||
       merged.state !== "closed" ||
       merged.head !== ev.head ||
-      merged.mergeSha !== result
+      merged.mergeSha !== result ||
+      merged.branch !== lane.branch || merged.base !== p!.base ||
+      !eq(merged.headRepository, ctx.config.repository!) ||
+      !eq(merged.baseRepository, ctx.config.repository!)
     )
       fail("Merge result could not be verified");
+    await verifyHostedResult(ctx, lane, ev.base, ev.head, result, ctx.config.strategy as HostedStrategy, hostedPushDigest!);
   } else {
     const tree = (await ctx.git.worktrees()).find(
       (t) => t.branch === localRef || t.branch === lane.target.ref,
@@ -510,18 +602,15 @@ export async function merge(ctx: Context, id: string) {
 }
 export async function recoverDelivery(ctx: Context, pending: Pending) {
   const lane = laneFor(ctx, pending.laneId);
+  if (!pending.scopeDigest || pending.scopeDigest !== scopeDigest(ctx))
+    return fail("Delivery scope changed or journal lacks scope identity");
+  if (pending.target && (lane.target.ref !== pending.target.ref || lane.target.sha !== pending.target.sha))
+    return fail("Lane target differs from pending operation");
   if (pending.kind === "review" && pending.receipt) {
     const actor = await actorFor(ctx.git, ctx.options.actor);
-    if (
-      !eq(actor, lane.owner) &&
-      !ghActorAllowed(actor, pending.receipt.reviewer)
-    ) {
-      if (
-        ctx.config.provider !== "github" ||
-        !eq(await host(ctx).authenticatedActor(), pending.receipt.reviewer)
-      )
-        fail("Only owner or reviewer may recover review");
-    }
+    if (!eq(actor, lane.owner) &&
+        (ctx.config.provider !== "github" || !eq(await host(ctx).authenticatedActor(), pending.receipt.reviewer)))
+      fail("Only owner or authenticated reviewer may recover review");
   } else await assertOwner(ctx, lane);
   if (ctx.options.dryRun)
     return { dryRun: true, kind: pending.kind, id: lane.id };
@@ -529,16 +618,17 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
   if (pending.kind === "publish" && pending.before && pending.target) {
     const remote = await assertRemote(ctx, true);
     const pushUrl = await ctx.git.exec(["remote", "get-url", "--push", remote]);
-    const observed = await ctx.git.exec(
-      ["ls-remote", "--heads", "--", pushUrl, `refs/heads/${lane.branch}`],
-      lane.path,
-    );
-    if (!observed) {
-      complete(ctx);
-      return { recovered: "no-effect" };
+    if (!pending.pushDigest || pending.priorTip === undefined ||
+        pending.pushDigest !== pushDigest(ctx, remote, pushUrl))
+      return fail("Publication destination changed or journal lacks destination identity");
+    const observed = await remoteTip(ctx, pushUrl, lane);
+    if (observed !== pending.before) {
+      if (observed === pending.priorTip) {
+        complete(ctx);
+        return { recovered: "no-effect" };
+      }
+      return fail("Remote branch differs from pending publication and prior tip");
     }
-    if (observed !== `${pending.before}\trefs/heads/${lane.branch}`)
-      fail("Remote branch differs from pending publication");
     let publication: Lane["publication"] = {
       head: pending.before,
       base: pending.target.sha,
@@ -567,20 +657,19 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
   ) {
     const p = await gh.pull(pending.publication.number);
     checkPull(ctx, lane, p, pending.before, pending.target!.sha);
-    const matches = (await gh.reviews(p.number)).filter(
-      (r) =>
-        eq(r.reviewer, pending.receipt!.reviewer) &&
-        r.head === pending.before &&
+    const reviews = await gh.reviews(p.number);
+    const operationMarker = `lanes-operation/v1 ${pending.operationId}`;
+    const marked = reviews.filter(r => r.body.split(/\r?\n/).includes(operationMarker));
+    const matches = marked.filter(
+      r => eq(r.reviewer, pending.receipt!.reviewer) && r.head === pending.before &&
         trailer(r.body, pending.receipt!.signature) &&
-        r.body
-          .split(/\r?\n/)
-          .includes(`lanes-operation/v1 ${pending.operationId}`) &&
-        r.state.toUpperCase() ===
-          (pending.receipt!.verdict === "approve"
-            ? "APPROVED"
-            : "CHANGES_REQUESTED"),
+        r.state.toUpperCase() === (pending.receipt!.verdict === "approve" ? "APPROVED" : "CHANGES_REQUESTED"),
     );
-    if (matches.length !== 1) fail("Review outcome is unknown");
+    if (marked.length === 0 && pending.rejectionStatus === 422) {
+      complete(ctx);
+      return { recovered: "no-effect" };
+    }
+    if (marked.length !== 1 || matches.length !== 1) fail("Review outcome is unknown");
     complete(ctx);
     return { recovered: "reviewed" };
   }
@@ -604,7 +693,9 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
         !eq(p.headRepository, ctx.config.repository!)
       )
         fail("Merge outcome is unknown");
+      if (!pending.mergeStrategy || !pending.pushDigest) return fail("Merge journal lacks immutable result identity");
       result = p.mergeSha!;
+      await verifyHostedResult(ctx, lane, pending.target.sha, pending.before, result, pending.mergeStrategy, pending.pushDigest);
     } else if (!gh) {
       result = await ctx.git.resolve(
         pending.target.ref.startsWith("refs/heads/")
