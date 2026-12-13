@@ -33,6 +33,32 @@ describe('GitHub adapter', () => {
     expect((await gh.publish({ branch: 'feature', base: 'main', head: A, title: 'Title' })).draft).toBe(true);
     expect(body).toEqual({ head: 'feature', base: 'main', title: 'Title', draft: true });
   });
+  test('preserves an existing title and body unless supplied, while allowing retarget', async () => {
+    const patches: unknown[] = [];
+    let current = { ...pull, title: 'Manual title', body: 'Manual body' };
+    const gh = client((url, init) => {
+      if (init.method === 'PATCH') {
+        const patch: { base?: string } = JSON.parse(String(init.body));
+        patches.push(patch);
+        if (patch.base) current = { ...current, base: { ...current.base, ref: patch.base } };
+        return current;
+      }
+      return url.pathname.endsWith('/pulls') ? [{ number: 4 }] : current;
+    });
+    await gh.publish({ branch: 'feature', base: 'main', head: A });
+    expect(patches).toEqual([]);
+    await gh.publish({ branch: 'feature', base: 'develop', head: A });
+    expect(patches).toEqual([{ base: 'develop' }]);
+  });
+  test('defaults a new pull title to its branch', async () => {
+    let created: unknown;
+    const gh = client((url, init) => {
+      if (init.method === 'POST') { created = JSON.parse(String(init.body)); return { number: 4 }; }
+      return url.pathname.endsWith('/pulls') ? [] : { ...pull, draft: true };
+    });
+    await gh.publish({ branch: 'feature', base: 'main', head: A });
+    expect(created).toEqual({ head: 'feature', base: 'main', title: 'feature', draft: true });
+  });
   test('maps non-success checks conservatively using exact SHA', async () => {
     const paths: string[] = [];
     const gh = client(url => { paths.push(url.pathname + url.search); return url.pathname.endsWith('/check-runs') ? { check_runs: [{ name: 'ok', head_sha: A, status: 'completed', conclusion: 'success' }, { name: 'bad', head_sha: A, status: 'completed', conclusion: 'neutral' }, { name: 'wait', head_sha: A, status: 'queued', conclusion: null }] } : { sha: A, statuses: [{ context: 'legacy', state: 'error' }] }; });

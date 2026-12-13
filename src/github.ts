@@ -69,20 +69,20 @@ export class GitHub {
     if (p.state !== 'open' || p.branch !== branch || p.headRepository.toLowerCase() !== this.repo.toLowerCase()) throw new LanesError('github_response', 'GitHub pull identity mismatch');
     return p;
   }
-  async publish(input: { branch: string; base: string; head: string; title: string; body?: string; number?: number }): Promise<Pull> {
-    sha(input.head); string(input.branch); string(input.base); string(input.title);
+  async publish(input: { branch: string; base: string; head: string; title?: string; body?: string; number?: number }): Promise<Pull> {
+    sha(input.head); string(input.branch); string(input.base); if (input.title !== undefined) string(input.title);
     const existing = input.number === undefined ? await this.findPull(input.branch) : await this.pull(input.number);
     if (existing) {
       if (existing.state !== 'open' || existing.branch !== input.branch || existing.head !== input.head || existing.headRepository.toLowerCase() !== this.repo.toLowerCase()) throw new LanesError('github_identity', 'Existing pull request does not match');
       const current = object(await this.request(`${this.root}/pulls/${existing.number}`));
-      const changes: Obj = {}; if (text(current.title) !== input.title) changes.title = input.title; if (existing.base !== input.base) changes.base = input.base; if (input.body !== undefined && (current.body ?? '') !== input.body) changes.body = input.body;
+      const changes: Obj = {}; if (input.title !== undefined && text(current.title) !== input.title) changes.title = input.title; if (existing.base !== input.base) changes.base = input.base; if (input.body !== undefined && (current.body ?? '') !== input.body) changes.body = input.body;
       if (Object.keys(changes).length) await this.request(`${this.root}/pulls/${existing.number}`, 'PATCH', changes);
       const updated = await this.pull(existing.number);
       if (updated.branch !== input.branch || updated.base !== input.base || updated.head !== input.head || updated.headRepository.toLowerCase() !== this.repo.toLowerCase() || updated.state !== 'open') throw new LanesError('github_identity', 'Updated pull request does not match');
       return updated;
     }
     if (input.number !== undefined) throw new LanesError('github_identity', 'Pull request not found');
-    const created = object(await this.request(`${this.root}/pulls`, 'POST', { head: input.branch, base: input.base, title: input.title, ...(input.body === undefined ? {} : { body: input.body }), draft: true }));
+    const created = object(await this.request(`${this.root}/pulls`, 'POST', { head: input.branch, base: input.base, title: input.title ?? input.branch, ...(input.body === undefined ? {} : { body: input.body }), draft: true }));
     const p = await this.pull(number(created.number));
     if (p.branch !== input.branch || p.base !== input.base || p.head !== input.head || p.headRepository.toLowerCase() !== this.repo.toLowerCase() || p.state !== 'open' || !p.draft) throw new LanesError('github_identity', 'Created pull request does not match');
     return p;
