@@ -1,0 +1,97 @@
+import { test, expect } from 'bun:test';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { run } from '../src/core';
+
+// The only network endpoint is this loopback server; the Git remote is a local bare repo.
+test('hosted interruption, exact-head review, checks and merge recovery', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'lanes-hosted-'));
+  const repo = join(root, 'repo'), bare = join(root, 'origin.git');
+  await mkdir(repo);
+  const git = (cwd: string, ...args: string[]) => {
+    const p = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' } });
+    if (p.status !== 0) throw new Error(`git ${args.join(' ')}: ${p.stderr}`);
+    return p.stdout.trim();
+  };
+  const oldApi = process.env.LANES_GITHUB_API_URL, oldToken = process.env.LANES_GITHUB_TEST_TOKEN;
+  let head = '', base = '', branch = 'lanes/feature', draft = true, merged = false;
+  let check: 'missing'|'failure'|'success' = 'missing';
+  let creates = 0, merges = 0;
+  const reviews: Array<Record<string, unknown>> = [];
+  const requests: Array<{method:string;path:string}> = [];
+  const pull = () => ({ number: 1, html_url: 'https://github.com/acme/repo/pull/1', state: merged ? 'closed' : 'open', merged, merge_commit_sha: merged ? head : null, draft, user: {login:'owner'}, title:'Feature', body:'', head: {ref:branch,sha:head,repo:{full_name:'acme/repo'}}, base:{ref:'main',sha:base,repo:{full_name:'acme/repo'}} });
+  const server = Bun.serve({ hostname:'127.0.0.1', port:0, async fetch(req) {
+    const u = new URL(req.url), path = u.pathname;
+    requests.push({method:req.method,path});
+    if (req.headers.get('authorization') !== 'Bearer dummy') return new Response('unauthorized',{status:401});
+    const json = (x:unknown, status=200) => Response.json(x,{status});
+    const prefix = '/repos/acme/repo';
+    if (path === '/user' && req.method === 'GET') return json({login:'reviewer'});
+    if (path === `${prefix}/branches/main` && req.method === 'GET') return json({commit:{sha:base}});
+    if (path === `${prefix}/branches/main/protection` && req.method === 'GET') return json({required_status_checks:{strict:true,contexts:['CI Build']},enforce_admins:{enabled:true}});
+    if (path === `${prefix}/pulls` && req.method === 'GET') return json(creates ? [pull()] : []);
+    if (path === `${prefix}/pulls` && req.method === 'POST') {
+      const body = await req.json() as Record<string,unknown>;
+      expect(body).toMatchObject({head:branch,base:'main',title:'Feature',draft:true});
+      creates++; return json({message:'interrupted'},500);
+    }
+    if (path === `${prefix}/pulls/1` && req.method === 'GET') return json(pull());
+    if (path === `${prefix}/pulls/1/reviews` && req.method === 'GET') return json(reviews);
+    if (path === `${prefix}/pulls/1/reviews` && req.method === 'POST') {
+      const body = await req.json() as {commit_id:string;event:string;body:string};
+      expect(body.commit_id).toBe(head); expect(body.event).toBe('APPROVE');
+      const review = {user:{login:'reviewer'},author_association:'MEMBER',commit_id:body.commit_id,state:'APPROVED',body:body.body}; reviews.push(review); return json(review);
+    }
+    if (path === `${prefix}/commits/${head}/check-runs` && req.method === 'GET') return json({check_runs:check === 'missing' ? [] : [{name:'CI Build',head_sha:head,status:'completed',conclusion:check}]});
+    if (path === `${prefix}/commits/${head}/status` && req.method === 'GET') return json({sha:head,statuses:[]});
+    if (path === `${prefix}/pulls/1/merge` && req.method === 'PUT') {
+      const body = await req.json() as {sha:string;merge_method:string};
+      expect(body).toEqual({sha:head,merge_method:'merge'}); merges++;
+      git(bare,'update-ref','refs/heads/main',head,base); merged = true;
+      return json({message:'interrupted after merge'},500);
+    }
+    return json({unexpected:`${req.method} ${path}`}, 404);
+  }});
+  try {
+    process.env.LANES_GITHUB_API_URL = `http://127.0.0.1:${server.port}/`;
+    process.env.LANES_GITHUB_TEST_TOKEN = 'dummy';
+    git(root,'init','--bare',bare); git(repo,'init','-b','main');
+    git(repo,'config','user.name','Test'); git(repo,'config','user.email','test@example.test');
+    await writeFile(join(repo,'lanes.toml'), 'version=1\nbase="main"\nprovider="github"\nrepository="acme/repo"\nremote="origin"\nrequiredChecks=["CI Build"]\nreviewers=["reviewer"]\n');
+    git(repo,'add','lanes.toml'); git(repo,'commit','-m','policy'); git(repo,'config','lanes.policyRef','refs/heads/main');
+    git(repo,'remote','add','origin',bare); git(repo,'push','-u','origin','main'); base=git(repo,'rev-parse','HEAD');
+    const owner={cwd:repo,actor:'owner'}, reviewer={cwd:repo,actor:'reviewer'};
+    const opened=await run({kind:'open',id:'feature'},owner); const path=String(opened.path);
+    await writeFile(join(path,'feature.txt'),'first\n'); git(path,'add','feature.txt'); git(path,'commit','-m','first'); head=git(path,'rev-parse','HEAD');
+    await expect(run({kind:'publish',id:'feature',title:'Feature'},owner)).rejects.toThrow('HTTP 500');
+    await expect(run({kind:'claim',id:'feature'},owner)).rejects.toThrow('Recover the pending operation');
+    expect((await run({kind:'recover'},owner)).recovered).toBe('published'); expect(creates).toBe(1);
+    draft=false;
+    const prepared=await run({kind:'review',id:'feature'},reviewer);
+    const signature=(prepared.evidence as {signature:string}).signature;
+    await run({kind:'review',id:'feature',verdict:'approve',signature},reviewer);
+    await expect(run({kind:'merge',id:'feature'},owner)).rejects.toThrow('Required checks');
+    check='failure'; await expect(run({kind:'merge',id:'feature'},owner)).rejects.toThrow('Required checks');
+    await writeFile(join(path,'feature.txt'),'second\n'); git(path,'add','feature.txt'); git(path,'commit','-m','second'); head=git(path,'rev-parse','HEAD');
+    await expect(run({kind:'review',id:'feature',verdict:'approve',signature},reviewer)).rejects.toThrow('stale');
+    await run({kind:'publish',id:'feature',title:'Feature'},owner);
+    check='success'; await expect(run({kind:'merge',id:'feature'},owner)).rejects.toThrow('approvals');
+    const fresh=await run({kind:'review',id:'feature'},reviewer);
+    await run({kind:'review',id:'feature',verdict:'approve',signature:(fresh.evidence as {signature:string}).signature},reviewer);
+    await expect(run({kind:'merge',id:'feature'},owner)).rejects.toThrow('HTTP 500');
+    await expect(run({kind:'cleanup',id:'feature'},owner)).rejects.toThrow('Recover the pending operation');
+    expect((await run({kind:'recover'},owner)).recovered).toBe('merged'); expect(merges).toBe(1);
+    expect(git(bare,'rev-parse','refs/heads/main')).toBe(head);
+    await run({kind:'cleanup',id:'feature'},owner);
+    expect(existsSync(path)).toBe(false); expect(git(repo,'rev-parse',`refs/heads/${branch}`)).toBe(head);
+    expect(creates).toBe(1); expect(requests.some(r=>r.path==='/user')).toBe(true);
+  } finally {
+    server.stop(true);
+    if (oldApi === undefined) delete process.env.LANES_GITHUB_API_URL; else process.env.LANES_GITHUB_API_URL=oldApi;
+    if (oldToken === undefined) delete process.env.LANES_GITHUB_TEST_TOKEN; else process.env.LANES_GITHUB_TEST_TOKEN=oldToken;
+    await rm(root,{recursive:true,force:true});
+  }
+}, 30000);
