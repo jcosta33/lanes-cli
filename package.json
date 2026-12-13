@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "bun build --compile experiments/standalone.ts --outfile dist/lanes && if [ \"$(uname -s)\" = Darwin ]; then codesign --force --sign - dist/lanes; fi",
-    "test": "npm run build && bun build --compile experiments/ink.tsx --outfile dist/ink-probe && if [ \"$(uname -s)\" = Darwin ]; then codesign --force --sign - dist/ink-probe; fi && python3 experiments/standalone_probe.py && python3 experiments/pty_probe.py"
+    "build": "bun scripts/build.ts",
+    "test": "bun test ./test",
+    "test:experiments": "bun scripts/experiments.ts",
+    "test:standalone": "bun test ./probes/standalone.test.ts"
   },
   "devDependencies": {
     "@types/bun": "1.3.5",

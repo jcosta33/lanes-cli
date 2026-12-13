@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-binary = Path(__file__).resolve().parent.parent / 'dist' / 'lanes'
+binary = Path(__file__).resolve().parent.parent / 'dist' / 'standalone-probe'
 with tempfile.TemporaryDirectory() as outside:
     result = subprocess.run([str(binary), '--json'], cwd=outside,
                             env={'PATH': '/usr/bin:/bin'}, check=True,
