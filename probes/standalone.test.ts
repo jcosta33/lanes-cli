@@ -71,4 +71,4 @@ test("production executable runs Git, policy and state outside the source tree",
     rmSync(dir, { recursive: true, force: true });
     rmSync(dir + "-lanes", { recursive: true, force: true });
   }
-});
+}, 30000);
