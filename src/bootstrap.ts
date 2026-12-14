@@ -55,7 +55,7 @@ export async function initialize(
   parseConfig(configTemplate(base), git.root);
   const ref = `refs/heads/${base}`;
   const configPath = join(git.root, "lanes.toml");
-  const skillPath = join(git.root, ".agents", "skills", "lanes", "SKILL.md");
+  const skillPath = join(git.root, ".agents", "skills", "tracks", "SKILL.md");
   const perform = async () => {
     await safePath(git.root, configPath);
     if (!options.skipSkill) await safePath(git.root, skillPath);
@@ -69,9 +69,9 @@ export async function initialize(
     )?.[1];
     const marker =
       currentSkill?.match(
-        /^<!-- lanes-skill-version:[ \t]*(.*?)[ \t]*-->$/m,
+        /^<!-- tracks-skill-version:[ \t]*(.*?)[ \t]*-->$/m,
       )?.[1] ??
-      frontmatter?.match(/^lanes-skill-version:[ \t]*(.*?)[ \t]*$/m)?.[1];
+      frontmatter?.match(/^tracks-skill-version:[ \t]*(.*?)[ \t]*$/m)?.[1];
     if (marker !== undefined && marker !== "1")
       throw new LanesError("INCOMPATIBLE_SKILL", "Incompatible skill version");
     if (policy && policy !== ref)

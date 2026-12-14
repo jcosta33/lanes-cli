@@ -59,7 +59,7 @@ test("init refuses symlink ancestors", async () => {
     const g = await discoverGit(dir);
     await expect(initialize(g, {})).rejects.toThrow("Symlink");
     expect(
-      await Bun.file(join(other, "skills", "lanes", "SKILL.md")).exists(),
+      await Bun.file(join(other, "skills", "tracks", "SKILL.md")).exists(),
     ).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -127,12 +127,14 @@ test("installed skill is exact, compatible customizations survive, and incompati
   try {
     const g = await discoverGit(dir);
     await initialize(g, { base: "trunk" });
-    const path = join(dir, ".agents", "skills", "lanes", "SKILL.md");
+    const path = join(dir, ".agents", "skills", "tracks", "SKILL.md");
+    expect(skill).toContain("name: tracks\n");
+    expect(skill).toContain("`tracks --help`");
     expect(await readFile(path, "utf8")).toBe(skill);
     await initialize(g, {});
     expect(await readFile(path, "utf8")).toBe(skill);
     const custom =
-      "---\nname: lanes\n---\n<!-- lanes-skill-version: 1 -->\nCustomized\n";
+      "---\nname: tracks\n---\n<!-- tracks-skill-version: 1 -->\nCustomized\n";
     await writeFile(path, custom);
     await initialize(g, {});
     expect(await readFile(path, "utf8")).toBe(custom);

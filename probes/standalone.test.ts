@@ -7,9 +7,9 @@ import { join, resolve, dirname } from "node:path";
 test("production executable runs Git, policy and state outside the source tree", () => {
   const binary = resolve(
     "dist",
-    process.platform === "win32" ? "lanes.exe" : "lanes",
+    process.platform === "win32" ? "tracks.exe" : "tracks",
   );
-  const dir = mkdtempSync(join(tmpdir(), "lanes-binary-"));
+  const dir = mkdtempSync(join(tmpdir(), "tracks-binary-"));
   const path =
     process.platform === "win32"
       ? dirname(
@@ -34,29 +34,30 @@ test("production executable runs Git, policy and state outside the source tree",
     return result.stdout;
   };
   const git = (...args: string[]) => invoke("git", args);
-  const lanes = (...args: string[]) =>
+  const tracks = (...args: string[]) =>
     JSON.parse(invoke(binary, ["--json", ...args]));
   try {
+    expect(invoke(binary, ["--help"])).toContain("Usage: tracks ");
     git("init", "-b", "main");
     git("config", "user.name", "Smoke");
     git("config", "user.email", "smoke@example.com");
     writeFileSync(join(dir, "file"), "base\n");
     git("add", "file");
     git("commit", "-m", "base");
-    expect(lanes("init", "--skip-skill").ok).toBe(true);
+    expect(tracks("init", "--skip-skill").ok).toBe(true);
     expect(
-      existsSync(join(dir, ".agents", "skills", "lanes", "SKILL.md")),
+      existsSync(join(dir, ".agents", "skills", "tracks", "SKILL.md")),
     ).toBe(false);
     git("add", "lanes.toml");
     git("commit", "-m", "policy");
-    expect(lanes("doctor").result.ok).toBe(true);
-    expect(lanes("status").result.lanes).toEqual([]);
+    expect(tracks("doctor").result.ok).toBe(true);
+    expect(tracks("status").result.lanes).toEqual([]);
     writeFileSync(join(dir, ".env"), "LANES_ACTOR=from-untrusted-env-file\n");
-    expect(lanes("open", "preview", "--dry-run").result.owner).toBe(
+    expect(tracks("open", "preview", "--dry-run").result.owner).toBe(
       "smoke@example.com",
     );
     expect(
-      lanes("open", "preview", "--dry-run", "--actor", "explicit").result.owner,
+      tracks("open", "preview", "--dry-run", "--actor", "explicit").result.owner,
     ).toBe("explicit");
     expect(
       JSON.parse(
@@ -65,8 +66,8 @@ test("production executable runs Git, policy and state outside the source tree",
         }),
       ).result.owner,
     ).toBe("environment");
-    expect(lanes("open", "smoke").result.id).toBe("smoke");
-    expect(lanes("status").result.lanes[0].id).toBe("smoke");
+    expect(tracks("open", "smoke").result.id).toBe("smoke");
+    expect(tracks("status").result.lanes[0].id).toBe("smoke");
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(dir + "-lanes", { recursive: true, force: true });

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 const executable =
-  process.platform === "win32" ? "dist/lanes.exe" : "dist/lanes";
+  process.platform === "win32" ? "dist/tracks.exe" : "dist/tracks";
 mkdirSync("dist", { recursive: true });
 const build = spawnSync(
   process.execPath,

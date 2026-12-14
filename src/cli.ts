@@ -1,9 +1,9 @@
 import packageInfo from "../package.json";
 import { run, type Command } from "./core";
 import { LanesError } from "./runtime";
-const help = `lanes — isolated Git delivery lanes
+const help = `tracks — isolated Git delivery lanes
 
-Usage: lanes [global options] <command> [arguments] [options]
+Usage: tracks [global options] <command> [arguments] [options]
 Commands: init, doctor, status, open, claim, sync, publish, review, checks, merge, recover, cleanup
   init [--base BRANCH] [--skip-skill]
   open ID [--parent ID]

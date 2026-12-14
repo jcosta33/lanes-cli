@@ -12,11 +12,11 @@ function git(cwd: string, ...args: string[]) {
   if (r.status) throw new Error(r.stderr);
   return r.stdout.trim();
 }
-function lanes(cwd: string, ...args: string[]) {
+function tracks(cwd: string, ...args: string[]) {
   const r = cmd(cwd, process.execPath, [cli, "--json", ...args]);
   if (r.error || r.signal || r.status === null || !r.stdout.trim()) {
     throw new Error(
-      `lanes subprocess failed: status=${r.status}, signal=${r.signal}, error=${r.error?.message}, stderr=${r.stderr}`,
+      `tracks subprocess failed: status=${r.status}, signal=${r.signal}, error=${r.error?.message}, stderr=${r.stderr}`,
     );
   }
   return { status: r.status, body: JSON.parse(r.stdout) };
@@ -29,7 +29,7 @@ function setup() {
   writeFileSync(join(dir, "file"), "base\n");
   git(dir, "add", ".");
   git(dir, "commit", "-m", "base");
-  expect(lanes(dir, "init", "--skip-skill").status).toBe(0);
+  expect(tracks(dir, "init", "--skip-skill").status).toBe(0);
   git(dir, "add", "lanes.toml");
   git(dir, "commit", "-m", "policy");
   return dir;
@@ -44,7 +44,7 @@ test("strict parsing returns structured errors", () => {
       ["status", "--json"],
       ["open", "a", "--parent"],
     ]) {
-      const r = lanes(d, ...a);
+      const r = tracks(d, ...a);
       expect(r.status).not.toBe(0);
       expect(r.body.ok).toBe(false);
       expect(r.body.error.code).toBe("USAGE");
@@ -57,7 +57,7 @@ test("dry run, concurrent reservation, stacking and conflict recovery", async ()
   const d = setup();
   try {
     const before = git(d, "status", "--porcelain");
-    expect(lanes(d, "open", "dry", "--dry-run").body.result.dryRun).toBe(true);
+    expect(tracks(d, "open", "dry", "--dry-run").body.result.dryRun).toBe(true);
     expect(git(d, "status", "--porcelain")).toBe(before);
     expect(git(d, "branch", "--list", "lanes/dry")).toBe("");
     const run = (actor: string) =>
@@ -71,15 +71,15 @@ test("dry run, concurrent reservation, stacking and conflict recovery", async ()
       });
     const outcomes = await Promise.all([run("one"), run("two")]);
     expect(outcomes.filter((x) => x === 0)).toHaveLength(1);
-    expect(lanes(d, "open", "parent").status).toBe(0);
+    expect(tracks(d, "open", "parent").status).toBe(0);
     const parent = join(d + "-lanes", "parent");
-    expect(lanes(d, "open", "child", "--parent", "parent").status).toBe(0);
+    expect(tracks(d, "open", "child", "--parent", "parent").status).toBe(0);
     writeFileSync(join(parent, "parent-file"), "new");
     git(parent, "add", ".");
     git(parent, "commit", "-m", "parent change");
-    expect(lanes(d, "checks", "child").body.result.passed).toBe(false);
-    expect(lanes(d, "sync", "child").status).toBe(0);
-    expect(lanes(d, "open", "conflict").status).toBe(0);
+    expect(tracks(d, "checks", "child").body.result.passed).toBe(false);
+    expect(tracks(d, "sync", "child").status).toBe(0);
+    expect(tracks(d, "open", "conflict").status).toBe(0);
     const lane = join(d + "-lanes", "conflict");
     writeFileSync(join(lane, "file"), "lane\n");
     git(lane, "add", ".");
@@ -87,10 +87,10 @@ test("dry run, concurrent reservation, stacking and conflict recovery", async ()
     writeFileSync(join(d, "file"), "base change\n");
     git(d, "add", ".");
     git(d, "commit", "-m", "base change");
-    expect(lanes(d, "sync", "conflict").status).not.toBe(0);
-    expect(lanes(d, "open", "blocked").status).not.toBe(0);
+    expect(tracks(d, "sync", "conflict").status).not.toBe(0);
+    expect(tracks(d, "open", "blocked").status).not.toBe(0);
     git(lane, "merge", "--abort");
-    const recovered = lanes(d, "recover");
+    const recovered = tracks(d, "recover");
     expect(recovered.status).toBe(0);
     expect(recovered.body.result.disposition).toBe("aborted");
   } finally {

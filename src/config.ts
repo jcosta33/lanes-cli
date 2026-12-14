@@ -179,7 +179,7 @@ export async function loadConfig(
     "lanes.policyRef",
   ]);
   if (result.code === 1)
-    throw new LanesError("NO_POLICY", "Set lanes.policyRef with lanes init");
+    throw new LanesError("NO_POLICY", "Set lanes.policyRef with tracks init");
   if (result.code !== 0)
     throw new LanesError("GIT_FAILED", "Cannot read policy ref");
   const ref = result.out.toString("utf8").trim();
