@@ -16,7 +16,27 @@ export type Evidence = {
   patchDigest: string;
   signature: string;
 };
+export type ReviewSummary = {
+  scope: string;
+  checks: string;
+  limitations?: string;
+};
+export function validSummary(v: unknown): v is ReviewSummary {
+  return (
+    object(v) &&
+    "scope" in v &&
+    "checks" in v &&
+    Object.entries(v).every(
+      ([key, value]) =>
+        ["scope", "checks", "limitations"].includes(key) &&
+        typeof value === "string" &&
+        value.trim().length > 0 &&
+        value.length <= 2000,
+    )
+  );
+}
 export type Receipt = {
+  summary?: ReviewSummary;
   reviewer: string;
   verdict: "approve" | "request-changes";
   signature: string;
@@ -76,6 +96,7 @@ function publication(v: unknown): boolean {
 function receipt(v: unknown): boolean {
   return (
     object(v) &&
+    (v.summary === undefined || validSummary(v.summary)) &&
     typeof v.reviewer === "string" &&
     (v.verdict === "approve" || v.verdict === "request-changes") &&
     typeof v.signature === "string"
@@ -151,7 +172,12 @@ function decode(raw: string): State {
           !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(p.priorTip))
       )
         throw 0;
-      if (p.rejectionStatus !== undefined && (typeof p.rejectionStatus !== "number" || ![401, 403, 404, 422].includes(p.rejectionStatus))) throw 0;
+      if (
+        p.rejectionStatus !== undefined &&
+        (typeof p.rejectionStatus !== "number" ||
+          ![401, 403, 404, 422].includes(p.rejectionStatus))
+      )
+        throw 0;
       if (
         p.mergeStrategy !== undefined &&
         !["merge", "squash", "rebase"].includes(String(p.mergeStrategy))

@@ -113,3 +113,12 @@ describe('GitHub adapter', () => {
     try { await redirect.authenticatedActor(); throw new Error('expected rejection'); } catch (e) { expect(String(e)).not.toContain('secret'); }
   });
 });
+
+test('review thread queries refuse incomplete results', async () => {
+  const page = { nodes: [{ isResolved: false }], pageInfo: { hasNextPage: true, endCursor: 'repeat' } };
+  const data = { repository: { pullRequest: { reviewThreads: page } } };
+  await expect(client(() => ({ data, errors: [{ message: 'partial' }] })).unresolvedThreads(1))
+    .rejects.toThrow('Cannot verify review threads');
+  await expect(client(() => ({ data })).unresolvedThreads(1)).rejects.toThrow('pagination');
+  await expect(client(() => ({ data: null })).unresolvedThreads(1)).rejects.toThrow('Malformed');
+});

@@ -57,7 +57,8 @@ test("production executable runs Git, policy and state outside the source tree",
       "smoke@example.com",
     );
     expect(
-      tracks("open", "preview", "--dry-run", "--actor", "explicit").result.owner,
+      tracks("open", "preview", "--dry-run", "--actor", "explicit").result
+        .owner,
     ).toBe("explicit");
     expect(
       JSON.parse(
@@ -68,6 +69,34 @@ test("production executable runs Git, policy and state outside the source tree",
     ).toBe("environment");
     expect(tracks("open", "smoke").result.id).toBe("smoke");
     expect(tracks("status").result.lanes[0].id).toBe("smoke");
+    expect(tracks("readiness", "smoke").result).toMatchObject({
+      ready: false,
+      requiredApprovals: 1,
+      identity: "local-label",
+    });
+    const { signature } = tracks("review", "smoke").result.evidence;
+    tracks(
+      "review",
+      "smoke",
+      "--actor",
+      "reviewer",
+      "--verdict",
+      "approve",
+      "--signature",
+      signature,
+      "--summary",
+      JSON.stringify({ scope: "Smoke", checks: "Git" }),
+    );
+    rmSync(join(dir, ".env"));
+    writeFileSync(join(dir, "file"), "uncommitted change");
+    expect(tracks("readiness", "smoke").result.blockers).toContain(
+      "Base worktree is dirty or advanced",
+    );
+    writeFileSync(join(dir, "file"), "base\n");
+    expect(tracks("readiness", "smoke").result).toMatchObject({
+      ready: true,
+      blockers: [],
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
     rmSync(dir + "-lanes", { recursive: true, force: true });

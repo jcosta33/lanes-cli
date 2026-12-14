@@ -15,6 +15,8 @@ export type Config = {
   requiredChecks: string[];
   reviewers: string[];
   approvals: number;
+  allowGitHubApprovals: boolean;
+  requireResolvedThreads: boolean;
   requirePublication: boolean;
   strategy: "ff-only" | "merge" | "squash" | "rebase";
   cleanup: boolean;
@@ -33,6 +35,8 @@ const keys = new Set([
   "requiredChecks",
   "reviewers",
   "approvals",
+  "allowGitHubApprovals",
+  "requireResolvedThreads",
   "requirePublication",
   "strategy",
   "cleanup",
@@ -136,6 +140,10 @@ export function parseConfig(text: string, root: string): Config {
     (provider === "local" && strategy !== "ff-only")
   )
     return bad("Invalid strategy for provider");
+  const allowGitHubApprovals = bool("allowGitHubApprovals", false);
+  const requireResolvedThreads = bool("requireResolvedThreads", false);
+  if (provider !== "github" && (allowGitHubApprovals || requireResolvedThreads))
+    bad("GitHub review options require the github provider");
   const reviewers = list("reviewers");
   if (
     reviewers.some((x) =>
@@ -160,6 +168,8 @@ export function parseConfig(text: string, root: string): Config {
     allowStacking: bool("allowStacking", true),
     requiredChecks: list("requiredChecks", true),
     reviewers,
+    allowGitHubApprovals,
+    requireResolvedThreads,
     approvals: num("approvals", 1, 0),
     requirePublication: bool("requirePublication", provider === "github"),
     strategy: strategy as Config["strategy"],

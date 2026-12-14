@@ -44,6 +44,53 @@ SIGNATURE=$("$TRACKS" review example --json | python3 -c 'import json,sys; print
 
 Use `tracks --help` for the complete command list. All commands accept `--repo PATH`, `--actor ACTOR`, `--json`, `--dry-run`, and `--non-interactive`. No command prompts. JSON results have `{ "ok": true, "result": ... }`; errors have `{ "ok": false, "error": { "code", "message", "details" } }` and a nonzero exit. Review output contains the patch and signature; supply that signature with `tracks review ID --verdict approve --signature SHA` after independent review. Operations bind evidence to revisions and policy; repeat review after changes.
 
+## Review and merge readiness
+
+Run `tracks readiness ID --json` as the lane owner. Read `result.ready` and
+`result.blockers`. A successful query can report a blocked lane. It checks the
+current merge conditions without merging or recording a verdict. It returns
+the revision evidence, approval policy, review counts, checks and any required
+thread count when available. A stale checkout, inaccessible host or pending
+operation can prevent a full assessment. Missing results are unknown. The
+snapshot grants no authority. Merge rechecks the conditions and the host can
+still refuse a write.
+
+The default is one eligible independent approval. Configure `approvals` and
+`reviewers` in committed policy. Local identities are cooperative labels.
+GitHub uses accounts and excludes the PR author. Tracks leaves review methods
+to the participants. Each eligible reviewer counts once. A request for changes
+on the current revision blocks merge.
+
+GitHub policies can opt into either setting independently.
+
+```toml
+allowGitHubApprovals = false
+requireResolvedThreads = false
+```
+
+- By default an approval needs a matching Tracks evidence signature covering
+  the lane, target, base, merge base, head, patch and policy. The signature
+  identifies the reviewed inputs. GitHub authenticates the account.
+- With `allowGitHubApprovals = true`, an eligible ordinary GitHub approval
+  also counts on its exact PR head. It can survive a policy or base change
+  with the same head. It provides no evidence of which base or policy the
+  reviewer saw. A stale Tracks marker never falls back to this rule.
+- With `requireResolvedThreads = true`, all GitHub review threads must be
+  resolved. Missing, partial or unreadable thread data blocks merge. The
+  account needs access to the PR through GitHub GraphQL. Enforce equivalent
+  rules on the host to cover concurrent changes and merges outside Tracks.
+
+A reviewer may attach an optional JSON summary to a verdict. Supply nonempty
+`scope` and `checks` strings and optionally `limitations`, up to 2,000 characters
+each. Local receipts appear in `tracks status`. Hosted summaries are public
+to anyone who can read the PR. Omit secrets and private reviewer discussions.
+A summary alone never supplies a verdict.
+
+```sh
+tracks review example --verdict approve --signature "$SIGNATURE" \
+  --summary '{"scope":"Import","checks":"Round trip passed","limitations":"No large files"}'
+```
+
 ## Policy and state
 
 `init` writes a minimal version 1 TOML file and installs the skill unless `--skip-skill` is supplied. It preserves existing files. Commit the configuration on the policy branch before other commands. The local Git setting `lanes.policyRef` identifies that branch; rules are loaded from its committed `lanes.toml`, not uncommitted changes. Protect that branch according to your project's trust requirements.

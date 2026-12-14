@@ -4,20 +4,31 @@ import { initialize, doctor } from "./bootstrap";
 import { Store } from "./state";
 import { LanesError, checkCancelled, type Options } from "./runtime";
 import { status, open, claim, sync, cleanup, recoverLocal } from "./lifecycle";
-import { publish, review, checks, merge, recoverDelivery } from "./delivery";
+import {
+  publish,
+  review,
+  checks,
+  readiness,
+  merge,
+  recoverDelivery,
+} from "./delivery";
 import type { Context } from "./context";
 
 export type Command =
   | { kind: "init"; base?: string; skipSkill?: boolean }
   | { kind: "doctor" | "status" | "recover" }
   | { kind: "open"; id: string; parent?: string }
-  | { kind: "claim" | "sync" | "checks" | "merge" | "cleanup"; id: string }
+  | {
+      kind: "claim" | "sync" | "readiness" | "checks" | "merge" | "cleanup";
+      id: string;
+    }
   | { kind: "publish"; id: string; title?: string; body?: string }
   | {
       kind: "review";
       id: string;
       verdict?: "approve" | "request-changes";
       signature?: string;
+      summary?: string;
       body?: string;
     };
 export type RunResults = {
@@ -30,6 +41,7 @@ export type RunResults = {
   cleanup: Awaited<ReturnType<typeof cleanup>>;
   publish: Awaited<ReturnType<typeof publish>>;
   review: Awaited<ReturnType<typeof review>>;
+  readiness: Awaited<ReturnType<typeof readiness>>;
   checks: Awaited<ReturnType<typeof checks>>;
   merge: Awaited<ReturnType<typeof merge>>;
   recover:
@@ -56,7 +68,7 @@ async function runCommand(command: Command, options: Options) {
     const ctx: Context = { git, config, policyDigest, options, state, save };
     if (
       state.pending &&
-      !["status", "checks", "recover"].includes(command.kind)
+      !["status", "checks", "readiness", "recover"].includes(command.kind)
     )
       throw new LanesError(
         "PENDING_OPERATION",
@@ -80,8 +92,11 @@ async function runCommand(command: Command, options: Options) {
         return review(ctx, command.id, {
           verdict: command.verdict,
           signature: command.signature,
+          summary: command.summary,
           body: command.body,
         });
+      case "readiness":
+        return readiness(ctx, command.id);
       case "checks":
         return checks(ctx, command.id);
       case "merge":
@@ -96,6 +111,7 @@ async function runCommand(command: Command, options: Options) {
   };
   const readOnly =
     command.kind === "status" ||
+    command.kind === "readiness" ||
     command.kind === "checks" ||
     (command.kind === "review" && !command.verdict);
   if (readOnly || options.dryRun)

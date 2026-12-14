@@ -351,6 +351,49 @@ export class GitHub {
   async authenticatedActor(): Promise<string> {
     return string(object(await this.request("user")).login);
   }
+  async unresolvedThreads(n: number): Promise<number> {
+    const query = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100, after: $after) {
+            nodes { isResolved }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+      }
+    }`;
+    const cursors = new Set<string>();
+    let after: string | null = null;
+    let unresolved = 0;
+    for (;;) {
+      const result = object(
+        await this.request("graphql", "POST", {
+          query,
+          variables: {
+            owner: this.owner,
+            name: this.repo.split("/")[1],
+            number: number(n),
+            after,
+          },
+        }),
+      );
+      if (result.errors !== undefined)
+        throw new LanesError("github_response", "Cannot verify review threads");
+      const repo = object(object(result.data).repository);
+      const threads = object(object(repo.pullRequest).reviewThreads);
+      for (const node of array(threads.nodes))
+        if (!bool(object(node).isResolved)) unresolved++;
+      const page = object(threads.pageInfo);
+      if (!bool(page.hasNextPage)) return unresolved;
+      after = string(page.endCursor);
+      if (cursors.has(after) || cursors.size >= 1000)
+        throw new LanesError(
+          "github_response",
+          "Incomplete review thread pagination",
+        );
+      cursors.add(after);
+    }
+  }
   async reviews(n: number): Promise<HostedReview[]> {
     number(n);
     const entries = await this.pages(`${this.root}/pulls/${n}/reviews`);

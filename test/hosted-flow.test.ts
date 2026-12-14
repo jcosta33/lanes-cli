@@ -7,7 +7,15 @@ import { spawnSync } from "node:child_process";
 import { run } from "../src/core";
 
 // The only network endpoint is this loopback server; the Git remote is a local bare repo.
-test("hosted interruption, exact-head review, checks and merge recovery", async () => {
+for (const optIn of [false, true]) {
+  test(
+    `hosted recovery, approval binding and thread policy (opt-in ${optIn})`,
+    () => hostedFlow(optIn),
+    60000,
+  );
+}
+
+async function hostedFlow(optIn: boolean) {
   const root = await mkdtemp(join(tmpdir(), "lanes-hosted-"));
   const repo = join(root, "repo"),
     bare = join(root, "origin.git");
@@ -37,6 +45,7 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
   let mergeSha = "",
     rejectedStatuses = [422, 403];
   let check: "missing" | "failure" | "success" = "missing";
+  let resolved = true;
   let creates = 0,
     merges = 0;
   const reviews: Array<Record<string, unknown>> = [];
@@ -64,6 +73,25 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
       if (req.headers.get("authorization") !== "Bearer dummy")
         return new Response("unauthorized", { status: 401 });
       const json = (x: unknown, status = 200) => Response.json(x, { status });
+      if (path === "/graphql" && req.method === "POST" && optIn) {
+        const { variables } = await req.json();
+        const first = variables.after === null;
+        return json({
+          data: {
+            repository: {
+              pullRequest: {
+                reviewThreads: {
+                  nodes: [{ isResolved: first || resolved }],
+                  pageInfo: {
+                    hasNextPage: first,
+                    endCursor: first ? "next" : null,
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
       const prefix = "/repos/acme/repo";
       if (path === "/user" && req.method === "GET")
         return json({ login: "reviewer" });
@@ -168,7 +196,10 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     git(repo, "config", "user.email", "test@example.test");
     await writeFile(
       join(repo, "lanes.toml"),
-      'version=1\nbase="main"\nprovider="github"\nrepository="acme/repo"\nremote="origin"\nrequiredChecks=["CI Build"]\nreviewers=["reviewer"]\n',
+      'version=1\nbase="main"\nprovider="github"\nrepository="acme/repo"\nremote="origin"\nrequiredChecks=["CI Build"]\nreviewers=["reviewer"]\n' +
+        (optIn
+          ? "allowGitHubApprovals=true\nrequireResolvedThreads=true\n"
+          : ""),
     );
     git(repo, "add", "lanes.toml");
     git(repo, "commit", "-m", "policy");
@@ -195,6 +226,14 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
       "published",
     );
     expect(creates).toBe(1);
+    const readiness = () => run({ kind: "readiness", id: "feature" }, owner);
+    const initial = await readiness();
+    expect(initial.ready).toBe(false);
+    expect(initial.blockers).toContain("Pull request is still a draft");
+    expect(initial.blockers).toContain(
+      "Required current approvals are missing",
+    );
+    expect(initial.blockers).toContain("Required checks are not passing");
     draft = false;
     const prepared = await run({ kind: "review", id: "feature" }, reviewer);
     if (!("evidence" in prepared)) throw new Error("Expected review evidence");
@@ -241,6 +280,37 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     await expect(run({ kind: "merge", id: "feature" }, owner)).rejects.toThrow(
       "approvals",
     );
+    const native = {
+      user: { login: "reviewer" },
+      author_association: "MEMBER",
+      commit_id: head,
+      state: "APPROVED",
+      body: "Reviewed in GitHub",
+    };
+    reviews.push({ ...native, body: "lanes-evidence/v1 " + signature });
+    expect((await readiness()).reviews?.approvals).toBe(0);
+    reviews.push({ ...native, commit_id: base });
+    expect((await readiness()).reviews?.approvals).toBe(0);
+    resolved = false;
+    reviews.push(native);
+    expect((await readiness()).reviews?.approvals).toBe(optIn ? 1 : 0);
+    if (optIn) {
+      expect((await readiness()).unresolvedThreads).toBe(1);
+      await expect(
+        run({ kind: "merge", id: "feature" }, owner),
+      ).rejects.toThrow("Unresolved review threads");
+      expect(merges).toBe(0);
+      resolved = true;
+      expect((await readiness()).ready).toBe(true);
+      expect(
+        await run({ kind: "merge", id: "feature" }, { ...owner, dryRun: true }),
+      ).toMatchObject({ dryRun: true });
+    } else {
+      expect(requests.some((r) => r.path === "/graphql")).toBe(false);
+      expect((await readiness()).ready).toBe(false);
+    }
+    reviews.push({ ...native, state: "CHANGES_REQUESTED" });
+    expect((await readiness()).reviews?.blocked).toBe(true);
     const fresh = await run({ kind: "review", id: "feature" }, reviewer);
     if (!("evidence" in fresh)) throw new Error("Expected review evidence");
     await run(
@@ -249,9 +319,12 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
         id: "feature",
         verdict: "approve",
         signature: fresh.evidence.signature,
+        summary: JSON.stringify({ scope: "Feature", checks: "Local suite" }),
       },
       reviewer,
     );
+    expect(reviews.at(-1)?.body).toContain('"checks":"Local suite"');
+    expect((await readiness()).ready).toBe(true);
     await expect(run({ kind: "merge", id: "feature" }, owner)).rejects.toThrow(
       "HTTP 500",
     );
@@ -297,4 +370,4 @@ test("hosted interruption, exact-head review, checks and merge recovery", async 
     else process.env.LANES_GITHUB_TEST_TOKEN = oldToken;
     await rm(root, { recursive: true, force: true });
   }
-}, 30000);
+}

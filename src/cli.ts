@@ -4,12 +4,12 @@ import { LanesError } from "./runtime";
 const help = `tracks — isolated Git delivery lanes
 
 Usage: tracks [global options] <command> [arguments] [options]
-Commands: init, doctor, status, open, claim, sync, publish, review, checks, merge, recover, cleanup
+Commands: init, doctor, status, open, claim, sync, publish, review, checks, readiness, merge, recover, cleanup
   init [--base BRANCH] [--skip-skill]
   open ID [--parent ID]
   publish ID [--title TITLE] [--body BODY]
-  review ID [--verdict approve|request-changes --signature SHA --body BODY]
-  claim|sync|checks|merge|cleanup ID
+  review ID [--verdict approve|request-changes --signature SHA [--body BODY] [--summary JSON]]
+  claim|sync|checks|readiness|merge|cleanup ID
 Global: --repo PATH  --actor ACTOR  --dry-run  --json  --non-interactive  --help  --version
 `;
 function parse(args: string[]): {
@@ -32,6 +32,7 @@ function parse(args: string[]): {
     "body",
     "verdict",
     "signature",
+    "summary",
   ]);
   const booleans = new Set([
     "json",
@@ -79,7 +80,8 @@ function parse(args: string[]): {
     claim: [],
     sync: [],
     publish: ["title", "body"],
-    review: ["verdict", "signature", "body"],
+    review: ["verdict", "signature", "body", "summary"],
+    readiness: [],
     checks: [],
     merge: [],
     cleanup: [],
@@ -140,12 +142,14 @@ function parse(args: string[]): {
         id,
         verdict: v,
         signature: str("signature"),
+        summary: str("summary"),
         body: str("body"),
       };
       break;
     }
     case "claim":
     case "sync":
+    case "readiness":
     case "checks":
     case "merge":
     case "cleanup":

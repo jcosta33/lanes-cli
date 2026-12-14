@@ -132,3 +132,59 @@ test("core reports progress and pre-aborted cancellation", async () => {
     rmSync(d, { recursive: true, force: true });
   }
 });
+
+test("local readiness separates review evidence from approval", () => {
+  const d = setup();
+  try {
+    expect(tracks(d, "open", "example").status).toBe(0);
+    const ready = () => tracks(d, "readiness", "example").body.result;
+    expect(ready()).toMatchObject({
+      ready: false,
+      identity: "local-label",
+      requiredApprovals: 1,
+      reviews: { approvals: 0, blocked: false },
+    });
+    const signature = tracks(d, "review", "example").body.result.evidence
+      .signature;
+    const args = [
+      "review",
+      "example",
+      "--verdict",
+      "approve",
+      "--signature",
+      signature,
+    ];
+    const summary = {
+      scope: "Diff",
+      checks: "Suite",
+      limitations: "No live host",
+    };
+    expect(tracks(d, ...args).status).not.toBe(0);
+    expect(
+      tracks(d, ...args, "--actor", "peer", "--summary", "{}").status,
+    ).not.toBe(0);
+    expect(
+      tracks(
+        d,
+        ...args,
+        "--actor",
+        "peer",
+        "--summary",
+        JSON.stringify(summary),
+      ).status,
+    ).toBe(0);
+    expect(tracks(d, "status").body.result.lanes[0].reviews[0].summary).toEqual(
+      summary,
+    );
+    expect(ready().ready).toBe(true);
+    expect(tracks(d, "merge", "example", "--dry-run").status).toBe(0);
+    const work = join(d + "-lanes", "example");
+    writeFileSync(join(work, "file"), "changed");
+    expect(ready().ready).toBe(false);
+    git(work, "commit", "-am", "changed");
+    expect(ready().reviews.approvals).toBe(0);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+    rmSync(d + "-lanes", { recursive: true, force: true });
+  }
+}, 30000);
