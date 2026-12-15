@@ -1,7 +1,7 @@
 import packageInfo from "../package.json";
 import { run, type Command } from "./core";
 import { LanesError } from "./runtime";
-const help = `tracks — isolated Git delivery lanes
+const help = `tracks — manage changes in isolated Git worktrees
 
 Usage: tracks [global options] <command> [arguments] [options]
 Commands: init, doctor, status, open, claim, sync, publish, review, checks, readiness, merge, recover, cleanup
@@ -109,7 +109,7 @@ function parse(args: string[]): {
   if (positional.length !== (needsId ? 2 : 1))
     throw new LanesError(
       "USAGE",
-      needsId ? "Exactly one lane ID is required" : "Unexpected arguments",
+      needsId ? "Exactly one track ID is required" : "Unexpected arguments",
     );
   const id = positional[1]!;
   let command: Command;
@@ -192,6 +192,7 @@ try {
     if (p.json) console.log(JSON.stringify({ ok: true, result }));
     else {
       for (const [key, value] of Object.entries(result)) {
+        const label = key === "lanes" ? "tracks" : key;
         if (key === "patch" && typeof value === "string") {
           console.log(
             "patchEncoding" in result && result.patchEncoding === "base64"
@@ -199,8 +200,8 @@ try {
               : "Patch:\n" + value,
           );
         } else if (typeof value === "object" && value !== null)
-          console.log(`${key}: ${JSON.stringify(value, null, 2)}`);
-        else console.log(`${key}: ${String(value)}`);
+          console.log(`${label}: ${JSON.stringify(value, null, 2)}`);
+        else console.log(`${label}: ${String(value)}`);
       }
     }
   }

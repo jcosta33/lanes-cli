@@ -34,6 +34,20 @@ function setup() {
   git(dir, "commit", "-m", "policy");
   return dir;
 }
+test("human output uses track while JSON keeps its existing status field", () => {
+  const d = setup();
+  try {
+    const status = cmd(d, process.execPath, [cli, "status"]);
+    expect(status.status).toBe(0);
+    expect(status.stdout).toContain("tracks: []");
+    expect(tracks(d, "status").body.result.lanes).toEqual([]);
+    expect(tracks(d, "open").body.error.message).toContain("track ID");
+    expect(tracks(d, "claim", "INVALID").body.error.message).toContain("Track ID");
+    expect(tracks(d, "readiness", "missing").body.error.message).toContain("Unknown track");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
 test("strict parsing returns structured errors", () => {
   const d = setup();
   try {

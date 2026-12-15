@@ -374,7 +374,7 @@ export async function publish(
   body?: string,
 ) {
   const lane = laneFor(ctx, id);
-  if (lane.phase !== "active") fail("Lane is not active");
+  if (lane.phase !== "active") fail("Track is not active");
   await assertOwner(ctx, lane);
   await assertCheckout(ctx, lane, true);
   const { head, target } = await assertCurrent(ctx, lane);
@@ -449,7 +449,7 @@ export async function review(
   } = {},
 ) {
   const lane = laneFor(ctx, id);
-  if (lane.phase !== "active") fail("Lane is not active");
+  if (lane.phase !== "active") fail("Track is not active");
   await assertCheckout(ctx, lane, true);
   const prepared = await evidence(ctx, lane);
   if (input.summary !== undefined && !input.verdict)
@@ -461,7 +461,7 @@ export async function review(
   if (input.signature !== prepared.evidence.signature)
     fail("Review signature is missing or stale");
   const actor = await actorFor(ctx.git, ctx.options.actor);
-  if (eq(actor, lane.owner)) fail("Owner cannot review own lane");
+  if (eq(actor, lane.owner)) fail("Owner cannot review own track");
   if (ctx.config.provider === "local") {
     if (
       ctx.config.reviewers.length &&
@@ -616,7 +616,7 @@ async function prepareMerge(ctx: Context, lane: Lane, report?: Assessment) {
     }
   };
   if (ctx.state.pending) block("Recover the pending operation before merge");
-  if (lane.phase !== "active") fail("Lane is not active");
+  if (lane.phase !== "active") fail("Track is not active");
   await inspect(() => assertOwner(ctx, lane));
   if (lane.parent && ctx.state.lanes[lane.parent]?.phase === "active")
     block("Parent must be merged first");
@@ -822,7 +822,7 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
     (lane.target.ref !== pending.target.ref ||
       lane.target.sha !== pending.target.sha)
   )
-    return fail("Lane target differs from pending operation");
+    return fail("Track target differs from pending operation");
   if (pending.kind === "review" && pending.receipt) {
     const actor = await actorFor(ctx.git, ctx.options.actor);
     if (

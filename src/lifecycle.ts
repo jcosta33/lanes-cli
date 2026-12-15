@@ -18,7 +18,7 @@ const fail = (s: string): never => {
   throw new LanesError("lane_state", s);
 };
 const active = (l: Lane): void => {
-  if (l.phase !== "active") fail("Lane is not active");
+  if (l.phase !== "active") fail("Track is not active");
 };
 function destination(path: string): string {
   const absolute = resolve(path);
@@ -90,8 +90,8 @@ export async function status(ctx: Context) {
 }
 export async function open(ctx: Context, id: string, parent?: string) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))
-    fail("Lane ID must be a lowercase slug");
-  if (Object.hasOwn(ctx.state.lanes, id)) fail("Lane ID is already reserved");
+    fail("Track ID must be a lowercase slug");
+  if (Object.hasOwn(ctx.state.lanes, id)) fail("Track ID is already reserved");
   if (ctx.state.pending) fail("An operation requires recovery");
   const owner = await actorFor(ctx.git, ctx.options.actor);
   if (ctx.config.owners.length && !ctx.config.owners.includes(owner))
@@ -100,7 +100,7 @@ export async function open(ctx: Context, id: string, parent?: string) {
     Object.values(ctx.state.lanes).filter((x) => x.phase === "active").length >=
     ctx.config.maxActive
   )
-    fail("Active lane limit reached");
+    fail("Active track limit reached");
   if (parent) {
     if (!ctx.config.allowStacking) fail("Stacking is disabled");
     const p = laneFor(ctx, parent);
@@ -162,7 +162,7 @@ export async function claim(ctx: Context, id: string) {
     };
   }
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))
-    fail("Lane ID must be a lowercase slug");
+    fail("Track ID must be a lowercase slug");
   if (ctx.state.pending) fail("An operation requires recovery");
   const owner = await actorFor(ctx.git, ctx.options.actor);
   if (ctx.config.owners.length && !ctx.config.owners.includes(owner))
@@ -171,7 +171,7 @@ export async function claim(ctx: Context, id: string) {
     Object.values(ctx.state.lanes).filter((l) => l.phase === "active").length >=
     ctx.config.maxActive
   )
-    fail("Active lane limit reached");
+    fail("Active track limit reached");
   const branch = ctx.config.branchPrefix + id;
   if ((await ctx.git.run(["check-ref-format", "--branch", branch])).code !== 0)
     fail("Invalid branch name");
@@ -182,7 +182,7 @@ export async function claim(ctx: Context, id: string) {
       (l) => l.branch === branch || resolve(l.path) === path,
     )
   )
-    fail("Branch or path belongs to another lane");
+    fail("Branch or path belongs to another track");
   const trees = await ctx.git.worktrees();
   const matching = trees.filter(
     (w) => resolve(w.path) === path || w.branch === `refs/heads/${branch}`,
@@ -267,11 +267,11 @@ export async function cleanup(ctx: Context, id: string) {
   const lane = laneFor(ctx, id);
   if (!ctx.config.cleanup) fail("Cleanup is disabled");
   if (lane.phase !== "merged" || !lane.merged)
-    fail("Lane has no recorded merge");
+    fail("Track has no recorded merge");
   await assertOwner(ctx, lane);
   if (ctx.state.pending) fail("An operation requires recovery");
   if (activeDescendants(ctx, id).length)
-    fail("Active dependent lanes prevent cleanup");
+    fail("Active dependent tracks prevent cleanup");
   const head = await assertCheckout(ctx, lane, true);
   if (head !== lane.merged!.head) fail("Checkout differs from merged source");
   const result = { action: "cleanup", id, path: lane.path, head };

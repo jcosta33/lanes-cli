@@ -16,12 +16,12 @@ const fail = (message: string): never => {
   throw new LanesError("lane_state", message);
 };
 export function laneFor(ctx: Context, id: string): Lane {
-  if (!Object.hasOwn(ctx.state.lanes, id)) return fail(`Unknown lane: ${id}`);
+  if (!Object.hasOwn(ctx.state.lanes, id)) return fail(`Unknown track: ${id}`);
   return ctx.state.lanes[id]!;
 }
 export async function assertOwner(ctx: Context, lane: Lane): Promise<void> {
   const actor = await actorFor(ctx.git, ctx.options.actor);
-  if (lane.owner !== actor) fail(`Lane ${lane.id} belongs to ${lane.owner}`);
+  if (lane.owner !== actor) fail(`Track ${lane.id} belongs to ${lane.owner}`);
 }
 export async function assertCheckout(
   ctx: Context,
@@ -107,7 +107,7 @@ export async function assertCurrent(
     target.sha !== lane.target.sha ||
     !(await ctx.git.isAncestor(target.sha, head))
   )
-    fail("Lane target is stale or not integrated; sync first");
+    fail("Track target is stale or not integrated; sync first");
   return { head, target };
 }
 export function begin(ctx: Context, pending: Pending): void {
@@ -126,7 +126,7 @@ export function activeDescendants(ctx: Context, id: string): Lane[] {
     let parent = l.parent;
     while (parent) {
       if (parent === id) return true;
-      if (seen.has(parent)) fail("Cyclic lane dependency");
+      if (seen.has(parent)) fail("Cyclic track dependency");
       seen.add(parent);
       parent = ctx.state.lanes[parent]?.parent;
     }

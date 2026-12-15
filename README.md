@@ -1,27 +1,34 @@
 # Tracks
 
-Work on a change in an isolated Git worktree. Tracks ties the review to the
-revision, checks the project’s rules and reports what still blocks a merge.
-Run the standalone executable with Git, locally or with GitHub.
+A **track** gives an agent a path from assignment to merge. The author works
+in a dedicated Git worktree on its own branch. Tracks records who owns the
+change, which revision an independent reviewer approved and whether the
+project's rules allow that revision to merge.
 
-![A lane branches from the base, goes through review and repair, receives fresh approval and merges after the configured checks pass.](docs/overview.svg)
+![Alex opens a track and commits in its worktree. Sam reviews the patch and records a verdict. Alex checks readiness and merges through Tracks. Self-approval is refused and new commits require fresh review.](docs/overview.svg)
 
-## Follow a lane
+## Follow a track
 
-In a configured repository, a lane named `export` might add date filters to a CSV download.
+Suppose Alex owns `rewind` and Sam is the eligible reviewer. The project
+requires one approval. Each agent runs commands under its own identity.
 
-| Stage | Command | What to look for |
+| Who | Action | What Tracks checks |
 | --- | --- | --- |
-| Start | `tracks open export` | Find the new branch and worktree. |
-| Take ownership | `tracks claim export` | Confirm the owner, then edit and commit inside the worktree. |
-| Inspect | `tracks review export` | Give the patch and signature to an independent reviewer. Repeat after edits. |
-| Check | `tracks checks export` | Inspect the required checks for this revision. |
-| Decide | `tracks readiness export --json` | Read `result.ready` and `result.blockers`, even when the command succeeds. |
-| Deliver | `tracks merge export` | When authorized, recheck the conditions and attempt the merge. |
+| Alex | `tracks open rewind` | Reserves the ID, branch and worktree for Alex, with a specific merge target. |
+| Alex | `tracks claim rewind` | Confirms ownership and checkout. Alex edits and commits in that worktree. |
+| Sam | `tracks review rewind` | Produces the patch and a signature for its exact review inputs. Sam inspects the change and tests. |
+| Sam | `tracks review rewind --verdict approve --signature "$SIGNATURE"` | Records an eligible verdict. Tracks rejects Alex’s self-approval and stale signatures. |
+| Alex | `tracks readiness rewind --json` | Reports blockers. A new commit needs fresh approval even when all checks pass. |
+| Alex | `tracks merge rewind` | Rechecks the target, approvals, checks and project policy before merging. |
 
-> [!TIP]
-> A readiness query leaves the lane untouched. A green snapshot can go stale.
-> Run it again after a new commit, review or policy change.
+Sam can request changes instead. Alex repairs the same track and Sam reviews
+the new revision. If the assignment ends at a draft PR, stop there.
+
+> [!IMPORTANT]
+> Local Git uses cooperative identity labels. Tracks rejects matching author
+> and reviewer IDs, but a label alone cannot authenticate a person. GitHub
+> checks the signed-in account against the PR author. Protect the target branch
+> on the host to enforce rules for merges outside Tracks.
 
 ## Build and try it
 
@@ -38,12 +45,12 @@ npm run test:standalone
 ```
 
 Run `tracks init --base main` in a repository that uses `main` as its base.
-Commit the generated policy and skill before opening a lane.
+Commit the generated policy and skill before opening a track.
 
 <details>
 <summary>Try the whole workflow in a disposable repository (POSIX shell and Python 3)</summary>
 
-This POSIX example creates a disposable repository, commits a lane change, prepares review evidence, records a separate review, and merges it. Replace `TRACKS` with the absolute executable path.
+This POSIX example creates a disposable repository, commits a change in a track, prepares review evidence, records a separate review, and merges it. Replace `TRACKS` with the absolute executable path.
 
 ```sh
 TRACKS=/absolute/path/to/tracks
@@ -90,8 +97,8 @@ All accept `--repo PATH`, `--actor ACTOR`, `--json`, `--dry-run` and `--non-inte
 
 ## Review and merge readiness
 
-Run `tracks readiness ID --json` as the lane owner. Read `result.ready` and
-`result.blockers`. A successful query can report a blocked lane. It checks the
+Run `tracks readiness ID --json` as the track owner. Read `result.ready` and
+`result.blockers`. A successful query can report a blocked track. It checks the
 current merge conditions without merging or recording a verdict. It returns
 the revision evidence, approval policy, review counts, checks and any required
 thread count when available. A stale checkout, inaccessible host or pending
@@ -113,7 +120,7 @@ requireResolvedThreads = false
 ```
 
 - By default an approval needs a matching Tracks evidence signature covering
-  the lane, target, base, merge base, head, patch and policy. The signature
+  the track, target, base, merge base, head, patch and policy. The signature
   identifies the reviewed inputs. GitHub authenticates the account.
 - With `allowGitHubApprovals = true`, an eligible ordinary GitHub approval
   also counts on its exact PR head. It can survive a policy or base change
@@ -151,8 +158,8 @@ The local provider merges fast-forward only. Its built-in checks are
 version = 1
 base = "main"
 provider = "local"
-branchPrefix = "lanes/"
-worktreeRoot = "../my-project-lanes"
+branchPrefix = "feature/"
+worktreeRoot = "../work"
 owners = []
 maxActive = 20
 allowStacking = true
@@ -188,7 +195,7 @@ cleanup = true
   base is integrated. The first safe claim reserves ownership.
 - Tracks stores mutable state under the Git common directory. Use `tracks recover`
   to reconcile a pending operation and inspect its result before continuing.
-- `cleanup` refuses ineligible work. Preserve unfinished work, dependent lanes
+- `cleanup` refuses ineligible work. Preserve unfinished work, dependent tracks
   and dirty worktrees. To roll back, stop operations and preserve the Git common
   directory and worktrees. Remove the executable only once no pending work needs recovery.
 
@@ -202,10 +209,10 @@ GitHub conditions merge on the head only; a concurrent base change can take effe
 
 </details>
 
-## Existing repositories
+## Compatibility with existing repositories
 
-Use `tracks` in place of the `lanes` executable. Version 1 keeps `lanes.toml`,
-`lanes.policyRef`, `LANES_*` variables, branch and worktree defaults, JSON fields,
+The CLI calls each unit of work a track. For compatibility, version 1 keeps `lanes.toml`,
+`lanes.policyRef`, `LANES_*` variables, branch and worktree defaults, JSON fields such as `lanes`,
 and existing review and recovery state. Keep these in place. Run `tracks init`
 to add `.agents/skills/tracks/SKILL.md`. It leaves any old `lanes` skill untouched.
 Check local customizations before retiring the old skill.
