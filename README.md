@@ -1,16 +1,47 @@
 # Tracks
 
-`tracks` manages isolated Git worktrees and delivery evidence. Users need Git and the standalone executable. Builds require Bun and the local development dependencies. Run `npm ci`, `npm run check`, `npm test`, and `npm run build`; the executable is `dist/tracks` (`dist/tracks.exe` on Windows). Native CI is configured for macOS, Linux and Windows; see the actual workflow runs for platform results. Local verification is limited to the host on which it ran.
+Work on a change in an isolated Git worktree. Tracks ties the review to the
+revision, checks the project’s rules and reports what still blocks a merge.
+Run the standalone executable with Git, locally or with GitHub.
 
-## Existing repositories
+![A lane branches from the base, goes through review and repair, receives fresh approval and merges after the configured checks pass.](docs/overview.svg)
 
-Use `tracks` in place of the `lanes` executable. Version 1 keeps `lanes.toml`,
-`lanes.policyRef`, `LANES_*` variables, branch and worktree defaults, JSON fields,
-and existing review and recovery state. Keep these in place. Run `tracks init`
-to add `.agents/skills/tracks/SKILL.md`. It leaves any old `lanes` skill untouched.
-Check local customizations before retiring the old skill.
+## Follow a lane
 
-## Local example
+In a configured repository, a lane named `export` might add date filters to a CSV download.
+
+| Stage | Command | What to look for |
+| --- | --- | --- |
+| Start | `tracks open export` | Find the new branch and worktree. |
+| Take ownership | `tracks claim export` | Confirm the owner, then edit and commit inside the worktree. |
+| Inspect | `tracks review export` | Give the patch and signature to an independent reviewer. Repeat after edits. |
+| Check | `tracks checks export` | Inspect the required checks for this revision. |
+| Decide | `tracks readiness export --json` | Read `result.ready` and `result.blockers`, even when the command succeeds. |
+| Deliver | `tracks merge export` | When authorized, recheck the conditions and attempt the merge. |
+
+> [!TIP]
+> A readiness query leaves the lane untouched. A green snapshot can go stale.
+> Run it again after a new commit, review or policy change.
+
+## Build and try it
+
+Build from source with npm and Bun. The result is `dist/tracks` or
+`dist/tracks.exe` on Windows. Native CI is configured for macOS, Linux and
+Windows. Check the workflow runs for results on each platform.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run build
+npm run test:standalone
+```
+
+Run `tracks init --base main` in a repository that uses `main` as its base.
+Commit the generated policy and skill before opening a lane.
+
+<details>
+<summary>Try the whole workflow in a disposable repository (POSIX shell and Python 3)</summary>
 
 This POSIX example creates a disposable repository, commits a lane change, prepares review evidence, records a separate review, and merges it. Replace `TRACKS` with the absolute executable path.
 
@@ -42,7 +73,20 @@ SIGNATURE=$("$TRACKS" review example --json | python3 -c 'import json,sys; print
 "$TRACKS" status --json
 ```
 
-Use `tracks --help` for the complete command list. All commands accept `--repo PATH`, `--actor ACTOR`, `--json`, `--dry-run`, and `--non-interactive`. No command prompts. JSON results have `{ "ok": true, "result": ... }`; errors have `{ "ok": false, "error": { "code", "message", "details" } }` and a nonzero exit. Review output contains the patch and signature; supply that signature with `tracks review ID --verdict approve --signature SHA` after independent review. Operations bind evidence to revisions and policy; repeat review after changes.
+</details>
+
+<details>
+<summary>Command flags and JSON output</summary>
+
+Use `tracks --help` for the complete command list. Commands never prompt.
+All accept `--repo PATH`, `--actor ACTOR`, `--json`, `--dry-run` and `--non-interactive`.
+
+- Success returns `{ "ok": true, "result": ... }`.
+- Errors return `{ "ok": false, "error": { "code", "message", "details" } }` and a nonzero exit.
+- Review evidence uses UTF-8 patch text when lossless. Otherwise
+  `patchEncoding: "base64"` identifies the exact patch bytes encoded in `patch`.
+
+</details>
 
 ## Review and merge readiness
 
@@ -93,9 +137,15 @@ tracks review example --verdict approve --signature "$SIGNATURE" \
 
 ## Policy and state
 
-`init` writes a minimal version 1 TOML file and installs the skill unless `--skip-skill` is supplied. It preserves existing files. Commit the configuration on the policy branch before other commands. The local Git setting `lanes.policyRef` identifies that branch; rules are loaded from its committed `lanes.toml`, not uncommitted changes. Protect that branch according to your project's trust requirements.
+`init` writes a minimal version 1 TOML file and installs the repository skill
+unless you supply `--skip-skill`. It preserves existing files. The local Git
+setting `lanes.policyRef` identifies the policy branch. Commit `lanes.toml` there
+and protect that branch. Uncommitted edits have no effect on policy.
 
-The following is an explicit local configuration example:
+### Local Git
+
+The local provider merges fast-forward only. Its built-in checks are
+`clean-worktree` and `target-current`.
 
 ```toml
 version = 1
@@ -114,12 +164,50 @@ strategy = "ff-only"
 cleanup = true
 ```
 
-For GitHub set `provider = "github"`, `repository = "owner/repo"`, `remote = "origin"`, `requirePublication = true`, and a GitHub merge `strategy` (`merge`, `squash`, or `rebase`). Supply `GH_TOKEN` or `GITHUB_TOKEN` in the environment with repository permissions for pull requests, checks and branch protection. Git transport authentication is configured separately with Git. GitHub is authoritative for hosted status and merge eligibility. New pull requests are drafts; mark them ready in GitHub. GitHub merge requires classic branch protection with strict up-to-date checks and administrator enforcement, and at least one required context. `LANES_GITHUB_API_URL` accepts an explicit loopback HTTP service for tests; production uses GitHub. Loopback tests can use `LANES_GITHUB_TEST_TOKEN`; real GitHub tokens are not sent to loopback. The local provider merges fast-forward only. Local built-in checks are `clean-worktree` and `target-current`.
+### GitHub
 
-Configuration is committed project policy. Git identity or `--actor` identifies the operator; credentials stay in the environment. Mutable state is stored under the Git common directory, separate from policy and worktrees. `tracks recover` reconciles a pending operation; inspect its result before continuing. `claim` can adopt an existing clean checkout at the configured managed path and branch when its base is integrated; the first safe claim reserves ownership. `cleanup` refuses work that is not eligible. Preserve unfinished work, dependent lanes, and dirty worktrees. For rollback, stop operations, preserve the Git common directory and worktrees, and remove the executable only after confirming no pending work needs recovery. Other providers, a production TUI and background services are not included.
+- **Configure the remote.** Set `provider = "github"`, `repository = "owner/repo"`,
+  `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
+  `merge`, `squash` or `rebase`.
+- **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
+  repository permissions for pull requests, checks and branch protection.
+  Configure Git transport authentication separately.
+- **Protect the base.** GitHub merge requires classic branch protection with
+  strict up-to-date checks, administrator enforcement and at least one required
+  context. New PRs start as drafts. Mark them ready in GitHub, which controls
+  hosted status and merge eligibility.
+- **Simulate hosting in tests.** Set `LANES_GITHUB_API_URL` to an explicit loopback
+  HTTP service and use `LANES_GITHUB_TEST_TOKEN`. Tracks keeps real GitHub tokens
+  away from loopback.
 
-Local actors are cooperative labels, not authentication. Direct Git changes outside Tracks can race its checks; GitHub merge uses the expected head and strict base protection, but depends on the hosting service enforcing that protection.
+### Ownership and recovery
+
+- Git identity or `--actor` identifies the operator. Local identities are
+  cooperative labels. Keep credentials in the environment.
+- `claim` can adopt a clean checkout at the configured path and branch when its
+  base is integrated. The first safe claim reserves ownership.
+- Tracks stores mutable state under the Git common directory. Use `tracks recover`
+  to reconcile a pending operation and inspect its result before continuing.
+- `cleanup` refuses ineligible work. Preserve unfinished work, dependent lanes
+  and dirty worktrees. To roll back, stop operations and preserve the Git common
+  directory and worktrees. Remove the executable only once no pending work needs recovery.
+
+<details>
+<summary>Concurrency limits and merge recovery</summary>
+
+Direct Git changes can race local checks. Tracks supplies GitHub with the
+expected head and relies on the host to enforce strict base protection.
 
 GitHub conditions merge on the head only; a concurrent base change can take effect before it is detected. Tracks verifies the immutable result against the reviewed base, head, strategy and live base ancestry before recording completion. Rebase requires a nonempty linear series without empty commits. If a destination changes or a merge result does not match, recovery retains the journal; inspect the original destination and evidence before resolving it.
 
-Review evidence uses UTF-8 patch text when lossless; otherwise `patchEncoding: "base64"` identifies exact patch bytes encoded in `patch`.
+</details>
+
+## Existing repositories
+
+Use `tracks` in place of the `lanes` executable. Version 1 keeps `lanes.toml`,
+`lanes.policyRef`, `LANES_*` variables, branch and worktree defaults, JSON fields,
+and existing review and recovery state. Keep these in place. Run `tracks init`
+to add `.agents/skills/tracks/SKILL.md`. It leaves any old `lanes` skill untouched.
+Check local customizations before retiring the old skill.
+
+Tracks currently supports local Git and GitHub through the CLI. It runs without a background service.
