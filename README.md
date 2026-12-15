@@ -5,24 +5,24 @@ in a dedicated Git worktree on its own branch. Tracks records who owns the
 change, which revision an independent reviewer approved and whether the
 project's rules allow that revision to merge.
 
-![Alex opens a track and commits in its worktree. Sam reviews the patch and records a verdict. Alex checks readiness and merges through Tracks. Self-approval is refused and new commits require fresh review.](docs/overview.svg)
+![author-bot opens an isolated track. reviewer-bot checks the patch and records a verdict. author-bot checks readiness and merges through Tracks. A new commit needs a fresh review.](docs/overview.svg)
 
 ## Follow a track
 
-Suppose Alex owns `rewind` and Sam is the eligible reviewer. The project
-requires one approval. Each agent runs commands under its own identity.
+Two agents work on the `mute-thread` track. The project requires one
+independent approval. Each agent runs commands under its own identity.
 
-| Who | Action | What Tracks checks |
+| Agent | Action | What happens |
 | --- | --- | --- |
-| Alex | `tracks open rewind` | Reserves the ID, branch and worktree for Alex, with a specific merge target. |
-| Alex | `tracks claim rewind` | Confirms ownership and checkout. Alex edits and commits in that worktree. |
-| Sam | `tracks review rewind` | Produces the patch and a signature for its exact review inputs. Sam inspects the change and tests. |
-| Sam | `tracks review rewind --verdict approve --signature "$SIGNATURE"` | Records an eligible verdict. Tracks rejects Alex’s self-approval and stale signatures. |
-| Alex | `tracks readiness rewind --json` | Reports blockers. A new commit needs fresh approval even when all checks pass. |
-| Alex | `tracks merge rewind` | Rechecks the target, approvals, checks and project policy before merging. |
+| `author-bot` | `tracks open mute-thread` | Tracks reserves the ID, branch and worktree for the author and records the merge target. |
+| `author-bot` | `tracks claim mute-thread` | Tracks confirms ownership and checkout. The author edits and commits in that worktree. |
+| `reviewer-bot` | `tracks review mute-thread` | The reviewer inspects the patch and tests, then takes the signature for that revision. |
+| `reviewer-bot` | `tracks review mute-thread --verdict approve --signature "$SIGNATURE"` | Tracks records the verdict. It rejects self-approval and stale signatures. |
+| `author-bot` | `tracks readiness mute-thread --json` | Tracks reports blockers. A new commit needs fresh approval even when all checks pass. |
+| `author-bot` | `tracks merge mute-thread` | Tracks rechecks the target, approvals, checks and project policy before merging. |
 
-Sam can request changes instead. Alex repairs the same track and Sam reviews
-the new revision. If the assignment ends at a draft PR, stop there.
+If `reviewer-bot` requests changes, `author-bot` repairs the same track and
+returns it for another review. If the assignment ends at a draft PR, stop there.
 
 > [!IMPORTANT]
 > Local Git uses cooperative identity labels. Tracks rejects matching author
@@ -54,11 +54,14 @@ This POSIX example creates a disposable repository, commits a change in a track,
 
 ```sh
 TRACKS=/absolute/path/to/tracks
+(
+set -e
 DEMO=$(mktemp -d)
 cd "$DEMO"
 git init -b main
-git config user.name 'Example Owner'
-git config user.email owner@example.com
+git config user.name 'author-bot'
+git config user.email author-bot@example.com
+export LANES_ACTOR=author-bot
 printf 'base\n' > file.txt
 git add file.txt && git commit -m base
 "$TRACKS" init --base main
@@ -73,11 +76,12 @@ git -C "$WORKTREE" commit -m 'Example change'
 "$TRACKS" review example
 # An independent reviewer inspects the complete patch before approving.
 SIGNATURE=$("$TRACKS" review example --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["evidence"]["signature"])')
-"$TRACKS" review example --actor reviewer@example.com --verdict approve --signature "$SIGNATURE"
+"$TRACKS" review example --actor reviewer-bot --verdict approve --signature "$SIGNATURE"
 "$TRACKS" checks example
 "$TRACKS" merge example
 "$TRACKS" cleanup example
 "$TRACKS" status --json
+)
 ```
 
 </details>

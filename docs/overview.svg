@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 658" width="960" height="658" role="img" aria-labelledby="title description">
   <title id="title">Tracks · A track separates authorship from review</title>
-  <desc id="description">Alex owns the rewind track and edits its branch in a dedicated worktree. Sam reviews the revision independently. Tracks refuses self-approval, checks the review and project rules at merge and requires fresh approval after a change.</desc>
+  <desc id="description">author-bot owns the mute-thread track and edits its branch in a dedicated worktree. reviewer-bot reviews the revision independently. Tracks refuses self-approval, checks the review and project rules at merge and requires fresh approval after a change.</desc>
   <style>
     text { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; fill: #eaeaea; text-anchor: middle }
     .label { font-size: 18px; font-weight: 700; letter-spacing: 2px }
@@ -16,46 +16,46 @@
     <text x="925" y="48" style="text-anchor:end;fill:#c8c0b9">DELIVERY</text>
   </g>
 <path d="M34 78H926" stroke="#39332e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<rect x="34" y="102" width="434" height="69" rx="8" fill="#1c1917" stroke="#39332e"/>
-<rect x="492" y="102" width="434" height="69" rx="8" fill="#13110f" stroke="#39332e"/>
-<text x="55" y="145" style="text-anchor:start;fill:#ff994d" font-size="24" font-weight="600">Author</text>
-<text x="446" y="145" style="text-anchor:end;fill:#eaeaea" font-size="23" font-weight="600" class="cmd">alex</text>
-<text x="514" y="145" style="text-anchor:start;fill:#ff994d" font-size="24" font-weight="600">Independent reviewer</text>
-<text x="904" y="145" style="text-anchor:end;fill:#eaeaea" font-size="23" font-weight="600" class="cmd">sam</text>
+<rect x="34" y="102" width="434" height="69" rx="8" fill="#232423" stroke="#4c656a"/>
+<rect x="492" y="102" width="434" height="69" rx="8" fill="#1a1d19" stroke="#466155"/>
+<text x="55" y="145" style="text-anchor:start;fill:#7fb8c4" font-size="24" font-weight="600">Author</text>
+<text x="446" y="145" style="text-anchor:end;fill:#eaeaea" font-size="20" font-weight="600" class="cmd">author-bot</text>
+<text x="514" y="145" style="text-anchor:start;fill:#7db8a0" font-size="24" font-weight="600">Reviewer</text>
+<text x="904" y="145" style="text-anchor:end;fill:#eaeaea" font-size="20" font-weight="600" class="cmd">reviewer-bot</text>
 <path d="M60 217V290Q60 322 92 322H486Q518 322 518 354V420Q518 463 475 463H101Q60 463 60 504V574" stroke="#ff994d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 <path d="M303 313l11 9-11 9M310 454l-11 9 11 9" stroke="#ff994d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-<circle cx="60" cy="211" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="60" y="217" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">1</text>
+<circle cx="60" cy="211" r="17" fill="#020100" stroke="#7fb8c4" stroke-width="2.5"/>
+<text x="60" y="217" style="text-anchor:middle;fill:#7fb8c4" font-size="18" font-weight="700">1</text>
 <text x="94" y="207" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Open a track</text>
 <text x="94" y="233" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Reserve a branch and worktree.</text>
-<circle cx="60" cy="278" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="60" y="284" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">2</text>
+<circle cx="60" cy="278" r="17" fill="#020100" stroke="#7fb8c4" stroke-width="2.5"/>
+<text x="60" y="284" style="text-anchor:middle;fill:#7fb8c4" font-size="18" font-weight="700">2</text>
 <text x="94" y="274" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Commit the change</text>
 <text x="94" y="300" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Send the patch for review.</text>
-<circle cx="518" cy="364" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="518" y="370" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">3</text>
+<circle cx="518" cy="364" r="17" fill="#020100" stroke="#7db8a0" stroke-width="2.5"/>
+<text x="518" y="370" style="text-anchor:middle;fill:#7db8a0" font-size="18" font-weight="700">3</text>
 <text x="552" y="360" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Inspect the exact revision</text>
 <text x="552" y="386" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Check the diff and test results.</text>
-<circle cx="518" cy="427" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="518" y="433" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">4</text>
+<circle cx="518" cy="427" r="17" fill="#020100" stroke="#7db8a0" stroke-width="2.5"/>
+<text x="518" y="433" style="text-anchor:middle;fill:#7db8a0" font-size="18" font-weight="700">4</text>
 <text x="552" y="423" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Record a verdict</text>
 <text x="552" y="449" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Approve or request changes.</text>
-<circle cx="60" cy="506" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="60" y="512" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">5</text>
+<circle cx="60" cy="506" r="17" fill="#020100" stroke="#7fb8c4" stroke-width="2.5"/>
+<text x="60" y="512" style="text-anchor:middle;fill:#7fb8c4" font-size="18" font-weight="700">5</text>
 <text x="94" y="502" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Check readiness</text>
 <text x="94" y="528" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Resolve blockers and rerun checks.</text>
-<circle cx="60" cy="574" r="17" fill="#020100" stroke="#ff994d" stroke-width="2.5"/>
-<text x="60" y="580" style="text-anchor:middle;fill:#ff994d" font-size="18" font-weight="700">6</text>
+<circle cx="60" cy="574" r="17" fill="#020100" stroke="#7fb8c4" stroke-width="2.5"/>
+<text x="60" y="580" style="text-anchor:middle;fill:#7fb8c4" font-size="18" font-weight="700">6</text>
 <text x="94" y="570" style="text-anchor:start;fill:#eaeaea" font-size="22" font-weight="600">Merge through Tracks</text>
 <text x="94" y="596" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Recheck policy before updating the target.</text>
-<rect x="492" y="194" width="434" height="105" rx="8" fill="#13110f" stroke="#39332e"/>
-<text x="514" y="233" style="text-anchor:start;fill:#ff994d" font-size="22" font-weight="600">Self-approval refused</text>
-<text x="514" y="266" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Alex cannot approve this track.</text>
-<rect x="34" y="343" width="434" height="98" rx="8" fill="#13110f" stroke="#39332e"/>
-<text x="56" y="379" style="text-anchor:start;fill:#ff994d" font-size="22" font-weight="600">New commit?</text>
-<text x="56" y="412" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">Sam must review the new revision.</text>
-<rect x="492" y="486" width="434" height="134" rx="8" fill="#13110f" stroke="#39332e"/>
-<text x="514" y="523" style="text-anchor:start;fill:#ff994d" font-size="22" font-weight="600">Merge stays blocked</text>
+<rect x="492" y="194" width="434" height="105" rx="8" fill="#211816" stroke="#75433d"/>
+<text x="514" y="233" style="text-anchor:start;fill:#e07a6e" font-size="22" font-weight="600">Self-approval refused</text>
+<text x="514" y="266" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">author-bot cannot approve its own work.</text>
+<rect x="34" y="343" width="434" height="98" rx="8" fill="#1f1c15" stroke="#685a35"/>
+<text x="56" y="379" style="text-anchor:start;fill:#c4aa5f" font-size="22" font-weight="600">New commit?</text>
+<text x="56" y="412" style="text-anchor:start;fill:#c8c0b9" font-size="19" font-weight="400">reviewer-bot checks the new revision.</text>
+<rect x="492" y="486" width="434" height="134" rx="8" fill="#211816" stroke="#75433d"/>
+<text x="514" y="523" style="text-anchor:start;fill:#e07a6e" font-size="22" font-weight="600">Merge stays blocked</text>
 <text x="514" y="556" style="text-anchor:start;fill:#c8c0b9" font-size="20" font-weight="400">until required checks pass, approvals</text>
 <text x="514" y="584" style="text-anchor:start;fill:#c8c0b9" font-size="20" font-weight="400">are current and the target is up to date.</text>
 </svg>
