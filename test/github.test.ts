@@ -224,6 +224,51 @@ describe('GitHub base protection', () => {
     const impossible = gated(notProtected, [ciRule(), prRule([])]);
     await expect(impossible.merge('merge')).rejects.toMatchObject({ code: 'github_protection' });
   });
+  test('keeps an empty method intersection empty and refuses repeated merge queues', async () => {
+    const rules = [ciRule(), prRule(['merge']), prRule(['squash']), prRule(['merge'])];
+    for (const strategy of ['merge', 'squash'] as const) {
+      const g = gated(notProtected, rules);
+      await expect(g.merge(strategy)).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+    }
+    const queues = gated(strictClassic, [ciRule(), { type: 'merge_queue' }, { type: 'merge_queue', parameters: {} }]);
+    await expect(queues.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(queues.calls.puts).toBe(0);
+  });
+  test('a failing rules request is an HTTP failure even when classic protection passes', async () => {
+    for (const [status, code] of [[404, 'github_http'], [401, 'github_auth']] as const) {
+      const g = gated(strictClassic, () => new Response('{}', { status }));
+      const err = await g.merge().catch(e => e);
+      expect(err).toMatchObject({ code }); expect(err.code).not.toBe('github_protection'); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('malformed classic bodies never merge, and non-boolean classic fields never count as protection', async () => {
+    for (const body of [[], null, 'protected']) {
+      const g = gated(body, [ciRule()]);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+    }
+    const weak: unknown[] = [
+      { required_status_checks: { strict: 'yes', contexts: ['ci'] }, enforce_admins: { enabled: true } },
+      { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: 'yes' } },
+      { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: {} },
+      { required_status_checks: { strict: false, contexts: ['ci'] } },
+    ];
+    for (const classic of weak) {
+      const viaRuleset = gated(classic, [ciRule()]); await viaRuleset.merge(); expect(viaRuleset.calls.puts).toBe(1);
+      const alone = gated(classic, []);
+      await expect(alone.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(alone.calls.puts).toBe(0);
+    }
+  });
+  test('refuses malformed rule parameters and classic check lists under passing protection', async () => {
+    const admins = { enforce_admins: { enabled: true } };
+    const malformed = [
+      gated(strictClassic, [ciRule(), { type: 'pull_request', parameters: null }]),
+      gated(strictClassic, [ciRule(), { type: 'pull_request', parameters: { allowed_merge_methods: null } }]),
+      gated(strictClassic, [ciRule(), prRule([5 as unknown as string])]),
+      gated({ required_status_checks: null, ...admins }, [ciRule()]),
+      gated({ required_status_checks: { strict: true, contexts: 'ci', checks: [{ context: 'ci' }] }, ...admins }, []),
+      gated({ required_status_checks: { strict: true, contexts: ['ci'], checks: 'x' }, ...admins }, []),
+    ];
+    for (const g of malformed) { await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0); }
+  });
   test('reads every rules page and encodes the branch', async () => {
     const filler = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
     const pages: string[] = [];
