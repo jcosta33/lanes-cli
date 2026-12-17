@@ -495,27 +495,95 @@ export class GitHub {
       ).sha,
     );
   }
-  async requireStrictBase(branch: string): Promise<void> {
-    const p = object(
-      await this.request(`${this.root}/branches/${enc(branch)}/protection`),
-    );
-    const checks = object(p.required_status_checks);
-    const contexts = Array.isArray(checks.contexts)
-      ? checks.contexts.map(string)
-      : [];
-    const required = Array.isArray(checks.checks)
-      ? checks.checks.map((item) => string(object(item).context))
-      : [];
-    if (
-      checks.strict !== true ||
-      object(p.enforce_admins).enabled !== true ||
-      (contexts.length === 0 && required.length === 0)
-    ) {
-      throw new LanesError(
-        "github_protection",
-        "Strict base protection with required checks including administrators is required",
+  // Classic branch protection: whether it alone enforces strict, administrator-inclusive required checks.
+  // A 404 means the branch has no classic protection; any other failure blocks.
+  private async classicProtection(branch: string): Promise<boolean> {
+    let raw: unknown;
+    try {
+      raw = await this.request(
+        `${this.root}/branches/${enc(branch)}/protection`,
       );
+    } catch (e) {
+      if (
+        e instanceof LanesError &&
+        e.code === "github_http" &&
+        (e.details as { status?: number } | undefined)?.status === 404
+      )
+        return false;
+      throw e;
     }
+    const p = object(raw);
+    const checks =
+      p.required_status_checks === undefined
+        ? {}
+        : object(p.required_status_checks);
+    const contexts =
+      checks.contexts === undefined ? [] : array(checks.contexts).map(string);
+    const required =
+      checks.checks === undefined
+        ? []
+        : array(checks.checks).map((item) => string(object(item).context));
+    return (
+      checks.strict === true &&
+      object(p.enforce_admins).enabled === true &&
+      contexts.length + required.length > 0
+    );
+  }
+  // Active rules that apply to the branch, from repository and organization rulesets.
+  private async branchRules(branch: string): Promise<{
+    contexts: string[];
+    mergeQueue: boolean;
+    allowedMethods?: string[];
+  }> {
+    const rules = await this.pages(
+      `${this.root}/rules/branches/${enc(branch)}`,
+    );
+    const result: {
+      contexts: string[];
+      mergeQueue: boolean;
+      allowedMethods?: string[];
+    } = { contexts: [], mergeQueue: false };
+    for (const raw of rules) {
+      const rule = object(raw);
+      const type = string(rule.type);
+      if (type === "required_status_checks") {
+        const parameters = object(rule.parameters);
+        bool(parameters.strict_required_status_checks_policy);
+        result.contexts.push(
+          ...array(parameters.required_status_checks).map((item) =>
+            string(object(item).context),
+          ),
+        );
+      } else if (type === "merge_queue") {
+        result.mergeQueue = true;
+      } else if (type === "pull_request" && rule.parameters !== undefined) {
+        const methods = object(rule.parameters).allowed_merge_methods;
+        if (methods === undefined) continue;
+        const allowed = array(methods).map(string);
+        result.allowedMethods = result.allowedMethods
+          ? result.allowedMethods.filter((m) => allowed.includes(m))
+          : allowed;
+      }
+    }
+    return result;
+  }
+  async requireProtectedBase(
+    branch: string,
+    strategy: "merge" | "squash" | "rebase",
+  ): Promise<void> {
+    const classic = await this.classicProtection(branch);
+    const rules = await this.branchRules(branch);
+    const refuse = (message: string): never => {
+      throw new LanesError("github_protection", message);
+    };
+    if (rules.mergeQueue)
+      refuse("Base uses a merge queue, which Tracks cannot merge through");
+    if (rules.allowedMethods && !rules.allowedMethods.includes(strategy))
+      refuse(`Base rules do not allow the ${strategy} merge method`);
+    if (!classic && rules.contexts.length === 0)
+      refuse(
+        "Base needs an enforced required status check from branch protection (strict, administrators included) or a ruleset",
+      );
   }
   async merge(
     n: number,
@@ -545,7 +613,7 @@ export class GitHub {
         "Pull request base or repository changed",
       );
     }
-    await this.requireStrictBase(expected.base);
+    await this.requireProtectedBase(expected.base, strategy);
     const current = await this.pull(n);
     if (
       current.state !== "open" ||

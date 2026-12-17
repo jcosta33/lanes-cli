@@ -67,9 +67,9 @@ describe('GitHub adapter', () => {
   });
   test('merge requires strict protection and sends expected SHA', async () => {
     let sent: unknown;
-    const gh = client((url, init) => { if (url.pathname.endsWith('/protection')) return { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: true } }; if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } }; if (url.pathname.endsWith('/merge')) { sent = JSON.parse(String(init.body)); return { merged: true, sha: B }; } return pull; });
+    const gh = client((url, init) => { if (url.pathname.endsWith('/protection')) return { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: true } }; if (url.pathname.includes('/rules/branches/')) return []; if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } }; if (url.pathname.endsWith('/merge')) { sent = JSON.parse(String(init.body)); return { merged: true, sha: B }; } return pull; });
     expect(await gh.merge(4, A, 'squash', { base: 'main', baseHead: B })).toEqual({ sha: B }); expect(sent).toEqual({ sha: A, merge_method: 'squash' });
-    const unsafe = client(url => url.pathname.endsWith('/protection') ? { required_status_checks: { strict: false }, enforce_admins: { enabled: true } } : pull);
+    const unsafe = client(url => url.pathname.endsWith('/protection') ? { required_status_checks: { strict: false }, enforce_admins: { enabled: true } } : url.pathname.includes('/rules/branches/') ? [] : pull);
     await expect(unsafe.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toThrow();
     const draft = client(() => ({ ...pull, draft: true })); await expect(draft.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toThrow();
   });
@@ -78,12 +78,13 @@ describe('GitHub adapter', () => {
     const changed = client((url, init) => {
       if (init.method === 'PUT') puts++;
       if (url.pathname.endsWith('/protection')) return { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: true } };
+      if (url.pathname.includes('/rules/branches/')) return [];
       if (url.pathname.endsWith('/branches/main')) return { commit: { sha: A } };
       return pull;
     });
     await expect(changed.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toThrow(); expect(puts).toBe(0);
-    const noChecks = client(() => ({ required_status_checks: { strict: true, contexts: [] }, enforce_admins: { enabled: true } }));
-    await expect(noChecks.requireStrictBase('main')).rejects.toThrow();
+    const noChecks = client(url => url.pathname.includes('/rules/branches/') ? [] : { required_status_checks: { strict: true, contexts: [] }, enforce_admins: { enabled: true } });
+    await expect(noChecks.requireProtectedBase('main', 'merge')).rejects.toThrow();
     const wrong = client(url => url.pathname.endsWith('/check-runs') ? { check_runs: [{ name: 'ci', head_sha: B, status: 'completed', conclusion: 'success' }] } : { sha: A, statuses: [] });
     await expect(wrong.checks(A)).rejects.toThrow();
   });
@@ -121,4 +122,99 @@ test('review thread queries refuse incomplete results', async () => {
     .rejects.toThrow('Cannot verify review threads');
   await expect(client(() => ({ data })).unresolvedThreads(1)).rejects.toThrow('pagination');
   await expect(client(() => ({ data: null })).unresolvedThreads(1)).rejects.toThrow('Malformed');
+});
+
+type Strategy = 'merge' | 'squash' | 'rebase';
+const strictClassic = { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: true } };
+const ciRule = (extra: Record<string, unknown> = {}) => ({ type: 'required_status_checks', ruleset_source_type: 'Repository', ruleset_id: 1, parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'ci' }], ...extra } });
+const prRule = (methods?: string[]) => ({ type: 'pull_request', parameters: { required_approving_review_count: 1, ...(methods ? { allowed_merge_methods: methods } : {}) } });
+const notProtected = () => new Response(JSON.stringify({ message: 'Branch not protected' }), { status: 404 });
+// Simulated protection endpoints. `classic` and `rules` may be a Response to simulate failures.
+function gated(classic: unknown, rules: unknown) {
+  const calls = { puts: 0, paths: [] as string[] };
+  const gh = client((url, init) => {
+    calls.paths.push(url.pathname + url.search);
+    if (url.pathname.endsWith('/protection')) return typeof classic === 'function' ? classic() : classic;
+    if (url.pathname.includes('/rules/branches/')) return typeof rules === 'function' ? rules(url) : rules;
+    if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } };
+    if (url.pathname.endsWith('/merge')) { calls.puts++; expect(init.method).toBe('PUT'); return { merged: true, sha: B }; }
+    return pull;
+  });
+  return { gh, calls, merge: (strategy: Strategy = 'merge') => gh.merge(4, A, strategy, { base: 'main', baseHead: B }) };
+}
+
+describe('GitHub base protection', () => {
+  test('accepts a non-strict ruleset check without classic protection', async () => {
+    const g = gated(notProtected, [ciRule(), prRule(['merge', 'squash'])]);
+    expect(await g.merge('squash')).toEqual({ sha: B }); expect(g.calls.puts).toBe(1);
+  });
+  test('accepts classic protection alone and with rules, and both together', async () => {
+    const classic = gated(strictClassic, []); await classic.merge(); expect(classic.calls.puts).toBe(1);
+    const both = gated(strictClassic, [ciRule()]); await both.merge(); expect(both.calls.puts).toBe(1);
+    const reviewOnly = gated({ required_pull_request_reviews: { required_approving_review_count: 1 }, enforce_admins: { enabled: true } }, [ciRule()]);
+    await reviewOnly.merge(); expect(reviewOnly.calls.puts).toBe(1);
+  });
+  test('refuses when neither source enforces a required check', async () => {
+    for (const g of [
+      gated({ required_status_checks: { strict: false, contexts: ['ci'] }, enforce_admins: { enabled: true } }, []),
+      gated({ required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: false } }, []),
+      gated(notProtected, []),
+      gated(notProtected, [{ type: 'deletion' }, prRule()]),
+      gated(notProtected, [ciRule({ required_status_checks: [] })]),
+      gated({ required_status_checks: { strict: true, contexts: [] }, enforce_admins: { enabled: true } }, [ciRule({ required_status_checks: [] })]),
+    ]) {
+      const err = await g.merge().catch(e => e);
+      expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('required status check'); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('never passes when protection data is unreadable', async () => {
+    const http = (status: number) => () => new Response('{}', { status });
+    const cases = [
+      gated(notProtected, http(500)), gated(notProtected, http(403)), gated(notProtected, http(404)),
+      gated(strictClassic, http(500)), gated(strictClassic, http(403)),
+      gated(strictClassic, () => new Response('not json')),
+      gated(notProtected, { rules: [] }), gated(notProtected, [ciRule(), 'oops']), gated(notProtected, [ciRule(), {}]), gated(notProtected, [ciRule(), { type: '' }]),
+      gated(notProtected, [{ type: 'required_status_checks' }]), gated(notProtected, [{ type: 'required_status_checks', parameters: 'x' }]),
+      gated(notProtected, [ciRule({ strict_required_status_checks_policy: 'no' })]),
+      gated(notProtected, [ciRule({ required_status_checks: { context: 'ci' } })]),
+      gated(notProtected, [ciRule({ required_status_checks: [{ context: 5 }] })]),
+      gated(notProtected, [ciRule({ required_status_checks: [{}] })]),
+      gated(notProtected, [ciRule(), { type: 'pull_request', parameters: { allowed_merge_methods: 'merge' } }]),
+      gated(http(500), [ciRule()]), gated(http(403), [ciRule()]), gated(() => new Response('not json'), [ciRule()]),
+      gated({ required_status_checks: 'nope', enforce_admins: { enabled: true } }, [ciRule()]),
+      gated({ required_status_checks: { strict: true, contexts: [1] }, enforce_admins: { enabled: true } }, [ciRule()]),
+    ];
+    for (const g of cases) { await expect(g.merge()).rejects.toThrow(); expect(g.calls.puts).toBe(0); }
+    // The failure is never reported as a pass when only one source fails.
+    const transport = client(url => { if (url.pathname.includes('/rules/')) throw new Error('down'); return strictClassic; });
+    await expect(transport.requireProtectedBase('main', 'merge')).rejects.toThrow('request failed');
+  });
+  test('refuses merge queues and disallowed merge methods', async () => {
+    const queue = gated(strictClassic, [ciRule(), { type: 'merge_queue', parameters: {} }]);
+    await expect(queue.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(queue.calls.puts).toBe(0);
+    const squashOnly = gated(notProtected, [ciRule(), prRule(['squash'])]);
+    await expect(squashOnly.merge('merge')).rejects.toMatchObject({ code: 'github_protection' }); expect(squashOnly.calls.puts).toBe(0);
+    await squashOnly.merge('squash'); expect(squashOnly.calls.puts).toBe(1);
+    const intersection = gated(notProtected, [ciRule(), prRule(['merge', 'squash']), prRule(['squash', 'rebase']), prRule()]);
+    await expect(intersection.merge('merge')).rejects.toMatchObject({ code: 'github_protection' });
+    await expect(intersection.merge('rebase')).rejects.toMatchObject({ code: 'github_protection' });
+    await intersection.merge('squash'); expect(intersection.calls.puts).toBe(1);
+    const unrestricted = gated(notProtected, [ciRule(), prRule(), { type: 'pull_request' }]);
+    await unrestricted.merge('rebase'); expect(unrestricted.calls.puts).toBe(1);
+    const impossible = gated(notProtected, [ciRule(), prRule([])]);
+    await expect(impossible.merge('merge')).rejects.toMatchObject({ code: 'github_protection' });
+  });
+  test('reads every rules page and encodes the branch', async () => {
+    const filler = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+    const pages: string[] = [];
+    const g = gated(notProtected, (url: URL) => { pages.push(url.searchParams.get('page')!); return url.searchParams.get('page') === '1' ? filler : [ciRule()]; });
+    await g.merge(); expect(pages).toEqual(['1', '2']); expect(g.calls.puts).toBe(1);
+    expect(g.calls.paths).toContain('/repos/acme/repo/rules/branches/main?per_page=100&page=2');
+    const late = gated(notProtected, (url: URL) => url.searchParams.get('page') === '1' ? filler : [{ type: 'merge_queue' }]);
+    await expect(late.merge()).rejects.toMatchObject({ code: 'github_protection' });
+    const paths: string[] = [];
+    const slash = client(url => { paths.push(url.pathname); return url.pathname.endsWith('/protection') ? strictClassic : []; });
+    await slash.requireProtectedBase('release/1.0', 'merge');
+    expect(paths).toEqual(['/repos/acme/repo/branches/release%2F1.0/protection', '/repos/acme/repo/rules/branches/release%2F1.0']);
+  });
 });
