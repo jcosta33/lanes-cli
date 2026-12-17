@@ -181,12 +181,20 @@ cleanup = true
   `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
   `merge`, `squash` or `rebase`.
 - **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
-  repository permissions for pull requests, checks and branch protection.
-  Configure Git transport authentication separately.
-- **Protect the base.** GitHub merge requires classic branch protection with
-  strict up-to-date checks, administrator enforcement and at least one required
-  context. New PRs start as drafts. Mark them ready in GitHub, which controls
-  hosted status and merge eligibility.
+  repository permissions for pull requests, checks, branch protection and
+  repository rules. Configure Git transport authentication separately.
+- **Protect the base.** Tracks reads classic branch protection and the active
+  repository and organization rules for the base branch
+  (`GET /repos/{owner}/{repo}/rules/branches/{branch}`). Merge needs at least
+  one enforced required status check from either source: classic protection
+  with strict up-to-date checks, administrator enforcement and a required
+  context, or a ruleset with a required status check (strict checks are not
+  required for rulesets). Merge also refuses a base whose rules require a merge
+  queue or do not allow the configured `strategy`. Unreadable or malformed
+  protection or rules data blocks merge. The rules API does not list bypass
+  actors, so Tracks cannot see who may bypass a ruleset; review those settings
+  on the host. New PRs start as drafts. Mark them ready in GitHub, which
+  controls hosted status and merge eligibility.
 - **Simulate hosting in tests.** Set `LANES_GITHUB_API_URL` to an explicit loopback
   HTTP service and use `LANES_GITHUB_TEST_TOKEN`. Tracks keeps real GitHub tokens
   away from loopback.
@@ -207,7 +215,10 @@ cleanup = true
 <summary>Concurrency limits and merge recovery</summary>
 
 Direct Git changes can race local checks. Tracks supplies GitHub with the
-expected head and relies on the host to enforce strict base protection.
+expected head. When classic protection enforces strict up-to-date checks, the
+host refuses a merge after the base moves. A ruleset without strict checks
+cannot, so a base that moves between the final check and the merge lands before
+Tracks detects it: Tracks then rejects the result and keeps the recovery journal.
 
 GitHub conditions merge on the head only; a concurrent base change can take effect before it is detected. Tracks verifies the immutable result against the reviewed base, head, strategy and live base ancestry before recording completion. Rebase requires a nonempty linear series without empty commits. If a destination changes or a merge result does not match, recovery retains the journal; inspect the original destination and evidence before resolving it.
 
