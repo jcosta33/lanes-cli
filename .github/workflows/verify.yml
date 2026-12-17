@@ -1,7 +1,19 @@
 name: Verify
-on: [push, pull_request]
+on:
+  push:
+    # Pull request branches are verified by the pull_request trigger only.
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Supersede stale runs on branches and pull requests, never on main.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+permissions:
+  contents: read
 jobs:
   verify:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
