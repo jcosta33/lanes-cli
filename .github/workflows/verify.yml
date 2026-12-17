@@ -6,8 +6,8 @@ on:
   pull_request:
   workflow_dispatch:
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Supersede stale runs on branches and pull requests, never on main.
+  group: verify-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.run_id) || github.ref }}
+  # Supersede stale runs on branches and pull requests. Every main run gets its own group, so none is cancelled or dropped from the pending queue.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
