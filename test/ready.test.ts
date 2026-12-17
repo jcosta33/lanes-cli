@@ -11,7 +11,8 @@ type Mode =
   | "convert-then-500" // convert, then fail the response (unknown outcome)
   | "fail-before-convert" // fail without converting
   | "errors-body" // HTTP 200 with a GraphQL errors array and no conversion
-  | "stays-draft"; // HTTP 200 success shape, but the PR is still a draft
+  | "stays-draft" // HTTP 200 success shape, but the PR is still a draft
+  | "convert-moves-base"; // convert and report success, but the base moves at conversion time
 
 async function scenario(
   provider: "github" | "local",
@@ -42,27 +43,31 @@ async function scenario(
     base: "",
     draft: true,
     state: "open",
+    merged: false,
     baseRef: "main",
+    headRef: "lanes/feature",
+    headRepo: "acme/repo",
+    number: 1,
     creates: 0,
     mode: "ok" as Mode,
     mutations: [] as string[],
     patches: [] as unknown[],
   };
   const pull = () => ({
-    number: 1,
+    number: host.number,
     node_id: "PR_node1",
     html_url: "https://github.com/acme/repo/pull/1",
     state: host.state,
-    merged: false,
+    merged: host.merged,
     merge_commit_sha: null,
     draft: host.draft,
     user: { login: "owner" },
     title: "Feature",
     body: "",
     head: {
-      ref: "lanes/feature",
+      ref: host.headRef,
       sha: host.head,
-      repo: { full_name: "acme/repo" },
+      repo: { full_name: host.headRepo },
     },
     base: { ref: host.baseRef, sha: host.base, repo: { full_name: "acme/repo" } },
   });
@@ -97,6 +102,10 @@ async function scenario(
             errors: [{ message: "denied" }],
           });
         if (host.mode === "ok") convert();
+        if (host.mode === "convert-moves-base") {
+          convert();
+          host.base = "f".repeat(40);
+        }
         return json({
           data: {
             markPullRequestReadyForReview: {
@@ -202,7 +211,11 @@ type Harness = {
     base: string;
     draft: boolean;
     state: string;
+    merged: boolean;
     baseRef: string;
+    headRef: string;
+    headRepo: string;
+    number: number;
     creates: number;
     mode: Mode;
     mutations: string[];
@@ -452,6 +465,76 @@ test(
       ).rejects.toThrow("does not match");
       expect(h.host.mutations).toEqual([]);
       expect(h.host.draft).toBe(true);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "recovery of a pending ready rejects a pull request with a different identity",
+  async () => {
+    const drift: Array<(h: Harness) => void> = [
+      (h) => (h.host.headRef = "lanes/other"),
+      (h) => (h.host.headRepo = "fork/repo"),
+    ];
+    for (const mode of ["convert-then-500", "fail-before-convert"] as const) {
+      for (const change of drift) {
+        await scenario("github", async (h) => {
+          await h.publish();
+          h.host.mode = mode;
+          await expect(
+            run({ kind: "ready", id: "feature" }, h.owner),
+          ).rejects.toThrow("HTTP 500");
+          change(h);
+          await expect(run({ kind: "recover" }, h.owner)).rejects.toThrow(
+            "does not match",
+          );
+          await expect(
+            run({ kind: "claim", id: "feature" }, h.owner),
+          ).rejects.toThrow("Recover the pending operation");
+        });
+      }
+    }
+  },
+  T * 4,
+);
+
+test(
+  "recovery reports a merged pull request as merged, not as its closed state",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      h.host.state = "closed";
+      h.host.merged = true;
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+        state: "merged",
+      });
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "ready verifies the converted pull request and leaves the journal pending when it drifted",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-moves-base";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("does not match");
+      expect(h.host.draft).toBe(false);
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+      });
       await h.noPending();
     }),
   T,
