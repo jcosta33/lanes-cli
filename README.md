@@ -181,8 +181,12 @@ cleanup = true
   `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
   `merge`, `squash` or `rebase`.
 - **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
-  repository permissions for pull requests, checks, branch protection and
-  repository rules. Configure Git transport authentication separately.
+  repository permissions for pull requests, checks and administration (read) so
+  Tracks can read classic branch protection, plus read access to repository
+  rules. Tracks always reads classic protection, even when the base uses only
+  rulesets: a 404 means none, but any other failure (for example 403 because the
+  token cannot read it) blocks merge. Configure Git transport authentication
+  separately.
 - **Protect the base.** Tracks reads classic branch protection and the active
   repository and organization rules for the base branch
   (`GET /repos/{owner}/{repo}/rules/branches/{branch}`). Merge needs at least

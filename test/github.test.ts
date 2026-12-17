@@ -167,24 +167,41 @@ describe('GitHub base protection', () => {
       expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('required status check'); expect(g.calls.puts).toBe(0);
     }
   });
+  test('reads classic checks[] and requires strict, administrator-inclusive enforcement', async () => {
+    const classic = (strict: boolean, admins: boolean, checks: unknown = [{ context: 'ci' }]) => ({ required_status_checks: { strict, checks }, enforce_admins: { enabled: admins } });
+    const ok = gated(classic(true, true), []); await ok.merge(); expect(ok.calls.puts).toBe(1);
+    for (const g of [gated(classic(false, true), []), gated(classic(true, false), []), gated(classic(true, true, []), [])]) {
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+    }
+    const bad = gated(classic(true, true, [{ context: 5 }]), [ciRule()]);
+    await expect(bad.merge()).rejects.toMatchObject({ code: 'github_response', message: expect.stringContaining('Malformed') }); expect(bad.calls.puts).toBe(0);
+  });
   test('never passes when protection data is unreadable', async () => {
     const http = (status: number) => () => new Response('{}', { status });
-    const cases = [
-      gated(notProtected, http(500)), gated(notProtected, http(403)), gated(notProtected, http(404)),
-      gated(strictClassic, http(500)), gated(strictClassic, http(403)),
+    // Classic would pass here, so only the malformed-data path can make these throw.
+    const malformedRules = [
+      { rules: [] }, [ciRule(), 'oops'], [ciRule(), {}], [ciRule(), { type: '' }],
+      [{ type: 'required_status_checks' }], [{ type: 'required_status_checks', parameters: 'x' }],
+      [ciRule({ strict_required_status_checks_policy: 'no' })],
+      [ciRule({ required_status_checks: { context: 'ci' } })],
+      [ciRule({ required_status_checks: [{ context: 5 }] })],
+      [ciRule({ required_status_checks: [{}] })],
+      [ciRule(), { type: 'pull_request', parameters: { allowed_merge_methods: 'merge' } }],
+    ];
+    const malformed = [
+      ...malformedRules.map(rules => gated(strictClassic, rules)),
       gated(strictClassic, () => new Response('not json')),
-      gated(notProtected, { rules: [] }), gated(notProtected, [ciRule(), 'oops']), gated(notProtected, [ciRule(), {}]), gated(notProtected, [ciRule(), { type: '' }]),
-      gated(notProtected, [{ type: 'required_status_checks' }]), gated(notProtected, [{ type: 'required_status_checks', parameters: 'x' }]),
-      gated(notProtected, [ciRule({ strict_required_status_checks_policy: 'no' })]),
-      gated(notProtected, [ciRule({ required_status_checks: { context: 'ci' } })]),
-      gated(notProtected, [ciRule({ required_status_checks: [{ context: 5 }] })]),
-      gated(notProtected, [ciRule({ required_status_checks: [{}] })]),
-      gated(notProtected, [ciRule(), { type: 'pull_request', parameters: { allowed_merge_methods: 'merge' } }]),
-      gated(http(500), [ciRule()]), gated(http(403), [ciRule()]), gated(() => new Response('not json'), [ciRule()]),
+      gated(() => new Response('not json'), [ciRule()]),
       gated({ required_status_checks: 'nope', enforce_admins: { enabled: true } }, [ciRule()]),
       gated({ required_status_checks: { strict: true, contexts: [1] }, enforce_admins: { enabled: true } }, [ciRule()]),
     ];
-    for (const g of cases) { await expect(g.merge()).rejects.toThrow(); expect(g.calls.puts).toBe(0); }
+    for (const g of malformed) { await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0); }
+    const failures = [
+      gated(notProtected, http(500)), gated(notProtected, http(403)), gated(notProtected, http(404)),
+      gated(strictClassic, http(500)), gated(strictClassic, http(403)),
+      gated(http(500), [ciRule()]), gated(http(403), [ciRule()]),
+    ];
+    for (const g of failures) { await expect(g.merge()).rejects.toThrow(); expect(g.calls.puts).toBe(0); }
     // The failure is never reported as a pass when only one source fails.
     const transport = client(url => { if (url.pathname.includes('/rules/')) throw new Error('down'); return strictClassic; });
     await expect(transport.requireProtectedBase('main', 'merge')).rejects.toThrow('request failed');
@@ -195,6 +212,9 @@ describe('GitHub base protection', () => {
     const squashOnly = gated(notProtected, [ciRule(), prRule(['squash'])]);
     await expect(squashOnly.merge('merge')).rejects.toMatchObject({ code: 'github_protection' }); expect(squashOnly.calls.puts).toBe(0);
     await squashOnly.merge('squash'); expect(squashOnly.calls.puts).toBe(1);
+    const classicSquash = gated(strictClassic, [ciRule(), prRule(['squash'])]);
+    await expect(classicSquash.merge('merge')).rejects.toMatchObject({ code: 'github_protection' }); expect(classicSquash.calls.puts).toBe(0);
+    await classicSquash.merge('squash'); expect(classicSquash.calls.puts).toBe(1);
     const intersection = gated(notProtected, [ciRule(), prRule(['merge', 'squash']), prRule(['squash', 'rebase']), prRule()]);
     await expect(intersection.merge('merge')).rejects.toMatchObject({ code: 'github_protection' });
     await expect(intersection.merge('rebase')).rejects.toMatchObject({ code: 'github_protection' });
