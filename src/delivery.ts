@@ -424,6 +424,47 @@ export async function publish(
   complete(ctx);
   return { publication };
 }
+export async function ready(ctx: Context, id: string) {
+  const lane = laneFor(ctx, id);
+  if (lane.phase !== "active") fail("Track is not active");
+  await assertOwner(ctx, lane);
+  if (ctx.config.provider !== "github")
+    fail("Only GitHub tracks have draft pull requests");
+  const { head, target } = await assertCurrent(ctx, lane);
+  const publication = lane.publication;
+  if (
+    !publication?.number ||
+    publication.head !== head ||
+    publication.base !== target.sha
+  )
+    return fail("Current publication required; publish first");
+  const gh = host(ctx);
+  const p = await gh.pull(publication.number);
+  checkPull(ctx, lane, p, head, target.sha);
+  if (!p.draft) return { publication, draft: false, changed: false };
+  if (ctx.options.dryRun)
+    return {
+      dryRun: true,
+      head,
+      base: target.sha,
+      number: p.number,
+      draft: true,
+      changed: true,
+    };
+  begin(ctx, {
+    kind: "ready",
+    laneId: id,
+    before: head,
+    target,
+    publication,
+    operationId: randomUUID(),
+    scopeDigest: scopeDigest(ctx),
+  });
+  const result = await gh.markReady(publication.number, head);
+  checkPull(ctx, lane, result.pull, head, target.sha, true);
+  complete(ctx);
+  return { publication, draft: false, changed: result.changed };
+}
 function parseSummary(raw: string): ReviewSummary {
   let value: unknown;
   try {
@@ -911,6 +952,18 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
       fail("Review outcome is unknown");
     complete(ctx);
     return { recovered: "reviewed" };
+  }
+  if (
+    pending.kind === "ready" &&
+    gh &&
+    pending.publication?.number &&
+    pending.before &&
+    pending.target
+  ) {
+    const p = await gh.pull(pending.publication.number);
+    checkPull(ctx, lane, p, pending.before, pending.target.sha);
+    complete(ctx);
+    return { recovered: p.draft ? "no-effect" : "ready" };
   }
   if (pending.kind === "merge" && pending.before && pending.target) {
     let result: string;

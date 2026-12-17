@@ -1,0 +1,378 @@
+import { test, expect } from "bun:test";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { run } from "../src/core";
+
+// The only network endpoint is this loopback server; the Git remote is a local bare repo.
+type Mode =
+  | "ok" // convert and report success
+  | "convert-then-500" // convert, then fail the response (unknown outcome)
+  | "fail-before-convert" // fail without converting
+  | "errors-body" // HTTP 200 with a GraphQL errors array and no conversion
+  | "stays-draft"; // HTTP 200 success shape, but the PR is still a draft
+
+async function scenario(
+  provider: "github" | "local",
+  body: (h: Harness) => Promise<void>,
+) {
+  const root = await mkdtemp(join(tmpdir(), "tracks-ready-"));
+  const repo = join(root, "repo"),
+    bare = join(root, "origin.git");
+  await mkdir(repo);
+  const git = (cwd: string, ...args: string[]) => {
+    const p = spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    if (p.status !== 0) throw new Error(`git ${args.join(" ")}: ${p.stderr}`);
+    return p.stdout.trim();
+  };
+  const oldApi = process.env.LANES_GITHUB_API_URL,
+    oldToken = process.env.LANES_GITHUB_TEST_TOKEN;
+  const host = {
+    head: "",
+    base: "",
+    draft: true,
+    creates: 0,
+    mode: "ok" as Mode,
+    mutations: [] as string[],
+    patches: [] as unknown[],
+  };
+  const pull = () => ({
+    number: 1,
+    node_id: "PR_node1",
+    html_url: "https://github.com/acme/repo/pull/1",
+    state: "open",
+    merged: false,
+    merge_commit_sha: null,
+    draft: host.draft,
+    user: { login: "owner" },
+    title: "Feature",
+    body: "",
+    head: {
+      ref: "lanes/feature",
+      sha: host.head,
+      repo: { full_name: "acme/repo" },
+    },
+    base: { ref: "main", sha: host.base, repo: { full_name: "acme/repo" } },
+  });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (req.headers.get("authorization") !== "Bearer dummy")
+        return new Response("unauthorized", { status: 401 });
+      const json = (x: unknown, status = 200) => Response.json(x, { status });
+      if (path === "/graphql" && req.method === "POST") {
+        const { query, variables } = (await req.json()) as {
+          query: string;
+          variables: { pullRequestId: string };
+        };
+        if (!query.includes("markPullRequestReadyForReview"))
+          return json({ unexpected: "graphql" }, 404);
+        host.mutations.push(variables.pullRequestId);
+        const convert = () => {
+          host.draft = false;
+        };
+        if (host.mode === "fail-before-convert")
+          return json({ message: "interrupted" }, 500);
+        if (host.mode === "convert-then-500") {
+          convert();
+          return json({ message: "interrupted after conversion" }, 500);
+        }
+        if (host.mode === "errors-body")
+          return json({
+            data: { markPullRequestReadyForReview: null },
+            errors: [{ message: "denied" }],
+          });
+        if (host.mode === "ok") convert();
+        return json({
+          data: {
+            markPullRequestReadyForReview: {
+              pullRequest: { isDraft: host.draft },
+            },
+          },
+        });
+      }
+      const prefix = "/repos/acme/repo";
+      if (path === `${prefix}/branches/main` && req.method === "GET")
+        return json({ commit: { sha: host.base } });
+      if (path === `${prefix}/branches/main/protection` && req.method === "GET")
+        return json({
+          required_status_checks: { strict: true, contexts: ["CI Build"] },
+          enforce_admins: { enabled: true },
+        });
+      if (path === `${prefix}/pulls` && req.method === "GET")
+        return json(host.creates ? [pull()] : []);
+      if (path === `${prefix}/pulls` && req.method === "POST") {
+        host.creates++;
+        return json({ number: 1 });
+      }
+      if (path === `${prefix}/pulls/1` && req.method === "GET")
+        return json(pull());
+      if (path === `${prefix}/pulls/1` && req.method === "PATCH") {
+        host.patches.push(await req.json());
+        return json(pull());
+      }
+      if (path === `${prefix}/pulls/1/reviews` && req.method === "GET")
+        return json([]);
+      if (
+        path === `${prefix}/commits/${host.head}/check-runs` &&
+        req.method === "GET"
+      )
+        return json({ check_runs: [] });
+      if (
+        path === `${prefix}/commits/${host.head}/status` &&
+        req.method === "GET"
+      )
+        return json({ sha: host.head, statuses: [] });
+      return json({ unexpected: `${req.method} ${path}` }, 404);
+    },
+  });
+  try {
+    process.env.LANES_GITHUB_API_URL = `http://127.0.0.1:${server.port}/`;
+    process.env.LANES_GITHUB_TEST_TOKEN = "dummy";
+    git(root, "init", "--bare", bare);
+    git(bare, "config", "user.name", "Test");
+    git(bare, "config", "user.email", "test@example.test");
+    git(repo, "init", "-b", "main");
+    git(repo, "config", "user.name", "Test");
+    git(repo, "config", "user.email", "test@example.test");
+    await writeFile(
+      join(repo, "lanes.toml"),
+      provider === "github"
+        ? 'version=1\nbase="main"\nprovider="github"\nrepository="acme/repo"\nremote="origin"\nrequiredChecks=["CI Build"]\n'
+        : 'version=1\nbase="main"\nprovider="local"\nremote="origin"\n',
+    );
+    git(repo, "add", "lanes.toml");
+    git(repo, "commit", "-m", "policy");
+    git(repo, "config", "lanes.policyRef", "refs/heads/main");
+    git(repo, "remote", "add", "origin", bare);
+    git(repo, "push", "-u", "origin", "main");
+    host.base = git(repo, "rev-parse", "HEAD");
+    const owner = { cwd: repo, actor: "owner" };
+    const opened = await run({ kind: "open", id: "feature" }, owner);
+    const path = String(opened.path);
+    const commit = async (name: string) => {
+      await writeFile(join(path, `${name}.txt`), `${name}\n`);
+      git(path, "add", `${name}.txt`);
+      git(path, "commit", "-m", name);
+      return git(path, "rev-parse", "HEAD");
+    };
+    const harness: Harness = {
+      host,
+      owner,
+      other: { cwd: repo, actor: "intruder" },
+      commit,
+      publish: async () => {
+        const head = await commit("first");
+        host.head = head;
+        await run({ kind: "publish", id: "feature", title: "Feature" }, owner);
+        return head;
+      },
+      noPending: async () =>
+        expect(await run({ kind: "recover" }, owner)).toMatchObject({
+          pending: null,
+        }),
+    };
+    await body(harness);
+  } finally {
+    server.stop(true);
+    if (oldApi === undefined) delete process.env.LANES_GITHUB_API_URL;
+    else process.env.LANES_GITHUB_API_URL = oldApi;
+    if (oldToken === undefined) delete process.env.LANES_GITHUB_TEST_TOKEN;
+    else process.env.LANES_GITHUB_TEST_TOKEN = oldToken;
+    await rm(root, { recursive: true, force: true });
+  }
+}
+type Harness = {
+  host: {
+    head: string;
+    base: string;
+    draft: boolean;
+    creates: number;
+    mode: Mode;
+    mutations: string[];
+    patches: unknown[];
+  };
+  owner: { cwd: string; actor: string };
+  other: { cwd: string; actor: string };
+  commit: (name: string) => Promise<string>;
+  publish: () => Promise<string>;
+  noPending: () => Promise<void>;
+};
+
+const T = 60000;
+
+test(
+  "owner marks a published draft pull request ready through GraphQL",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      expect(h.host.draft).toBe(true);
+      const before = await run({ kind: "readiness", id: "feature" }, h.owner);
+      expect(before.blockers).toContain("Pull request is still a draft");
+      const result = await run({ kind: "ready", id: "feature" }, h.owner);
+      expect(result).toMatchObject({ changed: true, draft: false });
+      expect(h.host.mutations).toEqual(["PR_node1"]);
+      expect(h.host.draft).toBe(false);
+      expect(h.host.patches).toEqual([]);
+      const after = await run({ kind: "readiness", id: "feature" }, h.owner);
+      expect(after.blockers).not.toContain("Pull request is still a draft");
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "a non-owner cannot mark a pull request ready",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.other),
+      ).rejects.toThrow("belongs to");
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "marking an already ready pull request ready is a no-op",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.draft = false;
+      const result = await run({ kind: "ready", id: "feature" }, h.owner);
+      expect(result).toMatchObject({ changed: false, draft: false });
+      expect(h.host.mutations).toEqual([]);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "ready refuses stale, unpublished and local tracks",
+  async () => {
+    await scenario("github", async (h) => {
+      await h.commit("unpublished");
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("publish first");
+      await h.publish();
+      await h.commit("second");
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("publish first");
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
+    });
+    await scenario("local", async (h) => {
+      await h.commit("first");
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("Only GitHub tracks");
+      await h.noPending();
+    });
+  },
+  T,
+);
+
+test(
+  "dry run reports the change without mutating the host or journal",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      const result = await run(
+        { kind: "ready", id: "feature" },
+        { ...h.owner, dryRun: true },
+      );
+      expect(result).toMatchObject({
+        dryRun: true,
+        changed: true,
+        draft: true,
+      });
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "an interrupted conversion is recovered as ready",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
+      const recovered = await run({ kind: "recover" }, h.owner);
+      expect(recovered).toMatchObject({ recovered: "ready" });
+      expect(h.host.mutations).toEqual(["PR_node1"]);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "a failure with no effect recovers and the retry succeeds",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "fail-before-convert";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "no-effect",
+      });
+      expect(h.host.draft).toBe(true);
+      h.host.mode = "ok";
+      expect(await run({ kind: "ready", id: "feature" }, h.owner)).toMatchObject(
+        { changed: true },
+      );
+      expect(h.host.mutations).toEqual(["PR_node1", "PR_node1"]);
+      expect(h.host.draft).toBe(false);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "a GraphQL errors response is a failure, never a success",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "errors-body";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("Cannot mark pull request ready");
+      expect(h.host.draft).toBe(true);
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "no-effect",
+      });
+      h.host.mode = "stays-draft";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow();
+      expect(h.host.draft).toBe(true);
+    }),
+  T,
+);
