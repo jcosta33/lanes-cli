@@ -961,9 +961,21 @@ export async function recoverDelivery(ctx: Context, pending: Pending) {
     pending.target
   ) {
     const p = await gh.pull(pending.publication.number);
-    checkPull(ctx, lane, p, pending.before, pending.target.sha);
+    // The outcome of ready (draft to ready) does not depend on the pull
+    // request staying open or on base and head staying put, so recovery
+    // verifies identity only.
+    if (
+      p.number !== pending.publication.number ||
+      p.branch !== lane.branch ||
+      !eq(p.headRepository, ctx.config.repository!) ||
+      !eq(p.baseRepository, ctx.config.repository!)
+    )
+      fail("Pull request identity does not match pending ready");
     complete(ctx);
-    return { recovered: p.draft ? "no-effect" : "ready" };
+    return {
+      recovered: p.draft ? "no-effect" : "ready",
+      state: p.merged ? "merged" : p.state,
+    };
   }
   if (pending.kind === "merge" && pending.before && pending.target) {
     let result: string;

@@ -41,6 +41,8 @@ async function scenario(
     head: "",
     base: "",
     draft: true,
+    state: "open",
+    baseRef: "main",
     creates: 0,
     mode: "ok" as Mode,
     mutations: [] as string[],
@@ -50,7 +52,7 @@ async function scenario(
     number: 1,
     node_id: "PR_node1",
     html_url: "https://github.com/acme/repo/pull/1",
-    state: "open",
+    state: host.state,
     merged: false,
     merge_commit_sha: null,
     draft: host.draft,
@@ -62,7 +64,7 @@ async function scenario(
       sha: host.head,
       repo: { full_name: "acme/repo" },
     },
-    base: { ref: "main", sha: host.base, repo: { full_name: "acme/repo" } },
+    base: { ref: host.baseRef, sha: host.base, repo: { full_name: "acme/repo" } },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -199,6 +201,8 @@ type Harness = {
     head: string;
     base: string;
     draft: boolean;
+    state: string;
+    baseRef: string;
     creates: number;
     mode: Mode;
     mutations: string[];
@@ -373,6 +377,82 @@ test(
         run({ kind: "ready", id: "feature" }, h.owner),
       ).rejects.toThrow();
       expect(h.host.draft).toBe(true);
+    }),
+  T,
+);
+
+test(
+  "recovery of a completed conversion survives base and head drift",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      h.host.base = "f".repeat(40);
+      h.host.head = "e".repeat(40);
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+        state: "open",
+      });
+      await h.noPending();
+      await run({ kind: "claim", id: "feature" }, h.owner);
+    }),
+  T,
+);
+
+test(
+  "recovery of a failed conversion clears the journal after the pull request closes",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "fail-before-convert";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      h.host.state = "closed";
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "no-effect",
+        state: "closed",
+      });
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "recovery reports ready for a closed pull request that is no longer a draft",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("HTTP 500");
+      h.host.state = "closed";
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+        state: "closed",
+      });
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "ready rejects a retargeted pull request without mutating anything",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.baseRef = "elsewhere";
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("does not match");
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
     }),
   T,
 );
