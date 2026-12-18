@@ -182,8 +182,10 @@ cleanup = true
   `merge`, `squash` or `rebase`.
 - **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
   repository permissions for pull requests, checks, commit statuses and metadata
-  (read, which covers repository rules). Add administration (read) to let
-  Tracks read classic branch protection. Tracks always requests classic
+  (read, which covers reading the rules that apply to a branch). A GitHub App token
+  also needs rulesets (read) to read each ruleset's details; fine-grained personal
+  tokens may need the same. Add administration (read) to let Tracks read classic
+  branch protection. Tracks always requests classic
   protection, even when the base uses only rulesets. A fine-grained or app token
   without administration (read) may get 403, which blocks merge. An account
   without administration access often gets 404 instead, and Tracks treats a 404
@@ -200,9 +202,10 @@ cleanup = true
   context, or a ruleset with a required status check (strict checks are not
   required for rulesets). Merge also refuses a base whose rules require a merge
   queue or do not allow the configured `strategy`, and refuses the `merge`
-  method when classic protection or a ruleset requires linear history.
-  Unreadable or malformed protection or rules data blocks merge. A ruleset
-  counts only when it is active and its `current_user_can_bypass` is `never` for
+  method when classic protection or a ruleset requires linear history (classic
+  protection is visible only to accounts that can read it; for others GitHub
+  refuses at merge time). Unreadable or malformed protection or rules data blocks
+  merge. A ruleset counts only when it is active and its `current_user_can_bypass` is `never` for
   the token's account, like administrator enforcement on classic protection.
   Tracks reads that detail (`current_user_can_bypass` and `enforcement`) for
   each ruleset that supplies a required check, only when classic protection does
