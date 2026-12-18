@@ -180,22 +180,24 @@ cleanup = true
 - **Configure the remote.** Set `provider = "github"`, `repository = "owner/repo"`,
   `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
   `merge`, `squash` or `rebase`.
-- **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
-  repository permissions: contents (read and write), pull requests (read and
-  write), checks (read), commit statuses (read) and metadata (read, which covers
-  reading the rules that apply to a branch). A GitHub App token also needs
-  rulesets (read) to read each ruleset's details. Add administration (read) to
-  let Tracks read classic branch protection. Tracks always requests classic
-  protection, even when the base uses only rulesets. A fine-grained or app token
-  without administration (read) may get 403, which blocks merge. An account
-  without administration access often gets 404 instead, and Tracks treats a 404
-  as no classic protection. A ruleset with a required check that is active and
-  cannot be bypassed by the account still passes then, but classic protection
-  alone is not visible and the base is refused for lacking a required check. Any
-  other failure, such as 403 or a server error, blocks merge. Configure Git
-  transport authentication separately.
+- **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment. The
+  token must be able to read and write pull requests, merge (contents write),
+  read checks and commit statuses, read the rules and rulesets that apply to the
+  base branch (metadata read, or rulesets read) and read classic branch
+  protection (administration read). GitHub documents the accepted permissions
+  for each endpoint and they differ between token types;
+  `X-Accepted-GitHub-Permissions` in a 403 response names them. Tracks always
+  requests classic protection, even when the base uses only rulesets. A
+  fine-grained or app token without administration (read) may get 403, which
+  blocks merge. An account without administration access often gets 404
+  instead, and Tracks treats a 404 as no classic protection. A ruleset with a
+  required check that is active and cannot be bypassed by the account still
+  passes then, but classic protection alone is not visible and the base is
+  refused for lacking a required check. Any other failure, such as 403 or a
+  server error, blocks merge. Configure Git transport authentication
+  separately.
 - **Protect the base.** Tracks reads classic branch protection and the active
-  repository and organization rules for the base branch
+  repository, organization and enterprise rules for the base branch
   (`GET /repos/{owner}/{repo}/rules/branches/{branch}`). Merge needs at least
   one enforced required status check from either source: classic protection
   with strict up-to-date checks, administrator enforcement and a required
