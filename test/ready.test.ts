@@ -234,12 +234,20 @@ test(
   "owner marks a published draft pull request ready through GraphQL",
   () =>
     scenario("github", async (h) => {
-      await h.publish();
+      const head = await h.publish();
       expect(h.host.draft).toBe(true);
       const before = await run({ kind: "readiness", id: "feature" }, h.owner);
       expect(before.blockers).toContain("Pull request is still a draft");
       const result = await run({ kind: "ready", id: "feature" }, h.owner);
-      expect(result).toMatchObject({ changed: true, draft: false });
+      expect(result).toMatchObject({
+        changed: true,
+        draft: false,
+        publication: expect.objectContaining({
+          number: 1,
+          head,
+          base: h.host.base,
+        }),
+      });
       expect(h.host.mutations).toEqual(["PR_node1"]);
       expect(h.host.draft).toBe(false);
       expect(h.host.patches).toEqual([]);
@@ -269,18 +277,31 @@ test(
   "marking an already ready pull request ready is a no-op",
   () =>
     scenario("github", async (h) => {
-      await h.publish();
+      const head = await h.publish();
       h.host.draft = false;
+      const publication = expect.objectContaining({
+        number: 1,
+        head,
+        base: h.host.base,
+      });
       // A dry run on an already ready pull request must not claim a change.
       const preview = await run(
         { kind: "ready", id: "feature" },
         { ...h.owner, dryRun: true },
       );
-      expect(preview).toMatchObject({ changed: false, draft: false });
+      expect(preview).toMatchObject({
+        changed: false,
+        draft: false,
+        publication,
+      });
       expect(preview).not.toHaveProperty("dryRun");
       expect(h.host.mutations).toEqual([]);
       const result = await run({ kind: "ready", id: "feature" }, h.owner);
-      expect(result).toMatchObject({ changed: false, draft: false });
+      expect(result).toMatchObject({
+        changed: false,
+        draft: false,
+        publication,
+      });
       expect(h.host.mutations).toEqual([]);
       expect(h.host.patches).toEqual([]);
       await h.noPending();
@@ -320,7 +341,7 @@ test(
   "dry run reports the change without mutating the host or journal",
   () =>
     scenario("github", async (h) => {
-      await h.publish();
+      const head = await h.publish();
       const result = await run(
         { kind: "ready", id: "feature" },
         { ...h.owner, dryRun: true },
@@ -329,6 +350,9 @@ test(
         dryRun: true,
         changed: true,
         draft: true,
+        head,
+        base: h.host.base,
+        number: 1,
       });
       expect(h.host.mutations).toEqual([]);
       expect(h.host.draft).toBe(true);
