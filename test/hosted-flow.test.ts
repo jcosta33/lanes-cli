@@ -20,10 +20,11 @@ for (const [optIn, protection] of [
   [false, "ruleset"],
   [true, "both"],
 ] as const) {
+  // Windows CI measures 40-60 s per flow (main: 40 s before the protection steps); 120 s keeps headroom.
   test(
     `hosted recovery, approval binding and thread policy (opt-in ${optIn}, ${protection} protection)`,
     () => hostedFlow(optIn, protection),
-    60000,
+    120000,
   );
 }
 
