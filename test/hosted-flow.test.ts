@@ -146,6 +146,7 @@ async function hostedFlow(optIn: boolean, initialProtection: Protection) {
       }
       if (path === `${prefix}/rulesets/7` && req.method === "GET")
         return json({
+          enforcement: "active",
           current_user_can_bypass:
             protection === "bypassable" ? "always" : "never",
         });

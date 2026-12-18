@@ -495,9 +495,11 @@ export class GitHub {
       ).sha,
     );
   }
-  // Classic branch protection: whether it alone enforces strict, administrator-inclusive required checks.
-  // A 404 means the branch has no classic protection; any other failure blocks.
-  private async classicProtection(branch: string): Promise<boolean> {
+  // Classic branch protection: whether it alone enforces strict, administrator-inclusive required checks,
+  // and whether it requires linear history. A 404 means the branch has no classic protection; any other failure blocks.
+  private async classicProtection(
+    branch: string,
+  ): Promise<{ satisfying: boolean; linearHistory: boolean }> {
     let raw: unknown;
     try {
       raw = await this.request(
@@ -509,10 +511,15 @@ export class GitHub {
         e.code === "github_http" &&
         (e.details as { status?: number } | undefined)?.status === 404
       )
-        return false;
+        return { satisfying: false, linearHistory: false };
       throw e;
     }
     const p = object(raw);
+    let linearHistory = false;
+    if (p.required_linear_history !== undefined) {
+      const history = object(p.required_linear_history);
+      if (history.enabled !== undefined) linearHistory = bool(history.enabled);
+    }
     const checks =
       p.required_status_checks === undefined
         ? {}
@@ -523,11 +530,13 @@ export class GitHub {
       checks.checks === undefined
         ? []
         : array(checks.checks).map((item) => string(object(item).context));
-    return (
-      checks.strict === true &&
-      object(p.enforce_admins).enabled === true &&
-      contexts.length + required.length > 0
-    );
+    return {
+      satisfying:
+        checks.strict === true &&
+        object(p.enforce_admins).enabled === true &&
+        contexts.length + required.length > 0,
+      linearHistory,
+    };
   }
   // Active rules that apply to the branch, from repository and organization rulesets.
   private async branchRules(branch: string): Promise<{
@@ -557,6 +566,7 @@ export class GitHub {
       const type = string(rule.type);
       if (type === "required_status_checks") {
         const parameters = object(rule.parameters);
+        // Only rejects a malformed rule; ruleset strictness is not required.
         bool(parameters.strict_required_status_checks_policy);
         const rulesetId = number(rule.ruleset_id);
         const contexts = array(parameters.required_status_checks).map((item) =>
@@ -580,14 +590,16 @@ export class GitHub {
     }
     return result;
   }
-  // What this token's account may do to a ruleset: always, pull_requests_only, never or exempt.
-  private async rulesetBypass(id: number): Promise<string> {
-    const value = object(
-      await this.request(`${this.root}/rulesets/${id}`),
-    ).current_user_can_bypass;
-    if (typeof value !== "string")
+  // What this token's account may do to a ruleset (always, pull_requests_only, never or exempt)
+  // and whether the ruleset is enforced (active, evaluate or disabled).
+  private async rulesetBypass(
+    id: number,
+  ): Promise<{ bypass: string; enforcement: string }> {
+    const detail = object(await this.request(`${this.root}/rulesets/${id}`));
+    const { current_user_can_bypass: bypass, enforcement } = detail;
+    if (typeof bypass !== "string" || typeof enforcement !== "string")
       throw new LanesError("github_response", "Malformed GitHub response");
-    return value;
+    return { bypass, enforcement };
   }
   async requireProtectedBase(
     branch: string,
@@ -602,22 +614,28 @@ export class GitHub {
       refuse("Base uses a merge queue, which Tracks cannot merge through");
     if (rules.allowedMethods && !rules.allowedMethods.includes(strategy))
       refuse(`Base rules do not allow the ${strategy} merge method`);
-    if (strategy === "merge" && rules.linearHistory)
+    if (strategy === "merge" && (rules.linearHistory || classic.linearHistory))
       refuse(
         "Base rules require linear history, which the merge method cannot satisfy",
       );
-    if (classic) return;
+    if (classic.satisfying) return;
     if (rules.contexts.length === 0)
       refuse(
         "Base needs an enforced required status check from branch protection (strict, administrators included) or a ruleset",
       );
-    // A ruleset only counts when this account cannot bypass it, like administrator enforcement on classic protection.
+    // A ruleset only counts when it is active and this account cannot bypass it, like administrator enforcement on classic protection.
     const reported: string[] = [];
-    for (const id of rules.checkRulesets)
-      reported.push(await this.rulesetBypass(id));
-    if (reported.includes("never")) return;
+    let enforced = false;
+    for (const id of rules.checkRulesets) {
+      const { bypass, enforcement } = await this.rulesetBypass(id);
+      if (enforcement === "active") {
+        reported.push(bypass);
+        if (bypass === "never") enforced = true;
+      } else reported.push(`${bypass} (enforcement: ${enforcement})`);
+    }
+    if (enforced) return;
     refuse(
-      `Base rulesets with required checks can be bypassed by this account (current_user_can_bypass: ${[...new Set(reported)].join(", ")})`,
+      `Base rulesets with required checks are not active or can be bypassed by this account (current_user_can_bypass: ${[...new Set(reported)].join(", ")})`,
     );
   }
   async merge(

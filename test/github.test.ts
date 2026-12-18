@@ -129,7 +129,8 @@ const strictClassic = { required_status_checks: { strict: true, contexts: ['ci']
 const ciRule = (extra: Record<string, unknown> = {}) => ({ type: 'required_status_checks', ruleset_source_type: 'Repository', ruleset_id: 1, parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'ci' }], ...extra } });
 const prRule = (methods?: string[]) => ({ type: 'pull_request', parameters: { required_approving_review_count: 1, ...(methods ? { allowed_merge_methods: methods } : {}) } });
 const notProtected = () => new Response(JSON.stringify({ message: 'Branch not protected' }), { status: 404 });
-const bypass = (value: unknown) => ({ current_user_can_bypass: value });
+// Ruleset detail; an explicit `undefined` enforcement is passed through rather than defaulting to "active".
+const bypass = (value: unknown, ...enforcement: unknown[]) => ({ current_user_can_bypass: value, enforcement: enforcement.length ? enforcement[0] : 'active' });
 // Simulated protection endpoints. `classic` and `rules` may be a Response to simulate failures.
 // `rulesets` serves GET /rulesets/{id}: a function of the id, or a value; rulesets default to "never" bypass.
 function gated(classic: unknown, rules: unknown, rulesets: unknown = bypass('never')) {
@@ -337,6 +338,44 @@ describe('GitHub ruleset bypass and linear history', () => {
         const g = gated(classic, [rule]);
         await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
       }
+    }
+  });
+  test('counts a ruleset only while it is active', async () => {
+    for (const enforcement of ['disabled', 'evaluate']) {
+      const g = gated(notProtected, [ciRule()], bypass('never', enforcement));
+      const err = await g.merge().catch(e => e);
+      expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain(enforcement); expect(g.calls.puts).toBe(0);
+    }
+    const mixed = (id: string) => id === '1' ? bypass('never', 'disabled') : bypass('never', 'active');
+    const g = gated(notProtected, [ciIn(1), ciIn(2)], mixed);
+    await g.merge(); expect(g.calls.puts).toBe(1); expect(g.calls.rulesets).toEqual(['1', '2']);
+    const inactive = gated(notProtected, [ciIn(1), ciIn(2)], (id: string) => bypass('never', id === '1' ? 'disabled' : 'evaluate'));
+    await expect(inactive.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(inactive.calls.puts).toBe(0);
+  });
+  test('refuses ruleset details without a string enforcement', async () => {
+    for (const detail of [{ current_user_can_bypass: 'never' }, bypass('never', undefined), bypass('never', null), bypass('never', true), bypass('never', 1), bypass('never', {})]) {
+      const g = gated(notProtected, [ciRule()], detail);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('refuses the merge method when classic protection requires linear history', async () => {
+    const withLinear = (linearHistory: unknown) => ({ ...strictClassic, ...(linearHistory === undefined ? {} : { required_linear_history: linearHistory }) });
+    const g = gated(withLinear({ enabled: true }), []);
+    const err = await g.merge('merge').catch(e => e);
+    expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('linear history'); expect(g.calls.puts).toBe(0);
+    await g.merge('squash'); await g.merge('rebase'); expect(g.calls.puts).toBe(2);
+    // Classic linear history applies even when classic does not satisfy the check requirement.
+    const weak = gated({ required_status_checks: { strict: false, contexts: ['ci'] }, required_linear_history: { enabled: true } }, [ciRule()]);
+    await expect(weak.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('linear history') }); expect(weak.calls.puts).toBe(0);
+    await weak.merge('squash'); expect(weak.calls.puts).toBe(1);
+    for (const value of [{ enabled: false }, undefined, {}]) {
+      const ok = gated(withLinear(value), []); await ok.merge('merge'); expect(ok.calls.puts).toBe(1);
+    }
+  });
+  test('refuses malformed classic linear history', async () => {
+    for (const value of ['yes', null, [], { enabled: 'yes' }, { enabled: 1 }]) {
+      const g = gated({ ...strictClassic, required_linear_history: value }, []);
+      await expect(g.merge('squash')).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
     }
   });
   test('refuses the merge method under required linear history', async () => {

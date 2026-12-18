@@ -199,13 +199,15 @@ cleanup = true
   context, or a ruleset with a required status check (strict checks are not
   required for rulesets). Merge also refuses a base whose rules require a merge
   queue or do not allow the configured `strategy`, and refuses the `merge`
-  method when a ruleset requires linear history. Unreadable or malformed
-  protection or rules data blocks merge. Tracks reads
-  `current_user_can_bypass` of each ruleset that supplies a required check and
-  accepts the ruleset only when it is `never` for the token's account, like
-  administrator enforcement on classic protection. Bypass rights of other
-  accounts are not visible, so review those on the host. New PRs start as drafts. Mark them ready in GitHub, which
-  controls hosted status and merge eligibility.
+  method when classic protection or a ruleset requires linear history.
+  Unreadable or malformed protection or rules data blocks merge. A ruleset
+  counts only when it is active and its `current_user_can_bypass` is `never` for
+  the token's account, like administrator enforcement on classic protection.
+  Tracks reads that detail for each ruleset that supplies a required check, so
+  an inactive (`disabled` or `evaluate`) ruleset never counts. Bypass rights of
+  other accounts are not visible, so review those on the host. New PRs start as
+  drafts. Mark them ready in GitHub, which controls hosted status and merge
+  eligibility.
 - **Simulate hosting in tests.** Set `LANES_GITHUB_API_URL` to an explicit loopback
   HTTP service and use `LANES_GITHUB_TEST_TOKEN`. Tracks keeps real GitHub tokens
   away from loopback.
