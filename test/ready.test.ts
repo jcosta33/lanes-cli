@@ -271,9 +271,18 @@ test(
     scenario("github", async (h) => {
       await h.publish();
       h.host.draft = false;
+      // A dry run on an already ready pull request must not claim a change.
+      const preview = await run(
+        { kind: "ready", id: "feature" },
+        { ...h.owner, dryRun: true },
+      );
+      expect(preview).toMatchObject({ changed: false, draft: false });
+      expect(preview).not.toHaveProperty("dryRun");
+      expect(h.host.mutations).toEqual([]);
       const result = await run({ kind: "ready", id: "feature" }, h.owner);
       expect(result).toMatchObject({ changed: false, draft: false });
       expect(h.host.mutations).toEqual([]);
+      expect(h.host.patches).toEqual([]);
       await h.noPending();
     }),
   T,
