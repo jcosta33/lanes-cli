@@ -392,11 +392,25 @@ test(
   "an interrupted conversion is recovered as ready",
   () =>
     scenario("github", async (h) => {
-      await h.publish();
+      const head = await h.publish();
       h.host.mode = "convert-then-500";
       await expect(
         run({ kind: "ready", id: "feature" }, h.owner),
       ).rejects.toThrow("HTTP 500");
+      // The refusal carries the journal: it records the local head, the synced
+      // target and the publication the conversion was started against.
+      const refusal = await run({ kind: "claim", id: "feature" }, h.owner).then(
+        () => undefined,
+        (error: unknown) => error as { details?: unknown },
+      );
+      expect(head).not.toBe(h.host.base);
+      expect(refusal?.details).toMatchObject({
+        kind: "ready",
+        laneId: "feature",
+        before: head,
+        target: { sha: h.host.base },
+        publication: { number: 1, head, base: h.host.base },
+      });
       await expect(
         run({ kind: "claim", id: "feature" }, h.owner),
       ).rejects.toThrow("Recover the pending operation");
