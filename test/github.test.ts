@@ -133,18 +133,18 @@ const notProtected = () => new Response(JSON.stringify({ message: 'Branch not pr
 const bypass = (value: unknown, ...enforcement: unknown[]) => ({ current_user_can_bypass: value, enforcement: enforcement.length ? enforcement[0] : 'active' });
 // Simulated protection endpoints. `classic` and `rules` may be a Response to simulate failures.
 // `rulesets` serves GET /rulesets/{id}: a function of the id, or a value; rulesets default to "never" bypass.
-function gated(classic: unknown, rules: unknown, rulesets: unknown = bypass('never')) {
+function gated(classic: unknown, rules: unknown, rulesets: unknown = bypass('never'), base = 'main') {
   const calls = { puts: 0, paths: [] as string[], rulesets: [] as string[] };
   const gh = client((url, init) => {
     calls.paths.push(url.pathname + url.search);
     if (url.pathname.endsWith('/protection')) return typeof classic === 'function' ? classic() : classic;
     if (url.pathname.includes('/rules/branches/')) return typeof rules === 'function' ? rules(url) : rules;
     if (url.pathname.includes('/rulesets/')) { const id = url.pathname.split('/').at(-1)!; calls.rulesets.push(id); return typeof rulesets === 'function' ? rulesets(id) : rulesets; }
-    if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } };
+    if (url.pathname.endsWith(`/branches/${encodeURIComponent(base)}`)) return { commit: { sha: B } };
     if (url.pathname.endsWith('/merge')) { calls.puts++; expect(init.method).toBe('PUT'); return { merged: true, sha: B }; }
-    return pull;
+    return { ...pull, base: { ...pull.base, ref: base } };
   });
-  return { gh, calls, merge: (strategy: Strategy = 'merge') => gh.merge(4, A, strategy, { base: 'main', baseHead: B }) };
+  return { gh, calls, merge: (strategy: Strategy = 'merge') => gh.merge(4, A, strategy, { base, baseHead: B }) };
 }
 
 describe('GitHub base protection', () => {
@@ -209,6 +209,17 @@ describe('GitHub base protection', () => {
     // The failure is never reported as a pass when only one source fails.
     const transport = client(url => { if (url.pathname.includes('/rules/')) throw new Error('down'); return strictClassic; });
     await expect(transport.requireProtectedBase('main', 'merge')).rejects.toThrow('request failed');
+  });
+  test('a transport failure on classic protection never merges, even with a passing ruleset', async () => {
+    const down = () => { throw new Error('down'); };
+    const g = gated(down, [ciRule()]);
+    await expect(g.merge()).rejects.toMatchObject({ code: 'github_transport' }); expect(g.calls.puts).toBe(0);
+  });
+  test('a missing or null enforce_admins is malformed, not unprotected, even with a passing ruleset', async () => {
+    for (const admins of [{}, { enforce_admins: null }]) {
+      const g = gated({ required_status_checks: { strict: true, contexts: ['ci'] }, ...admins }, [ciRule()]);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+    }
   });
   test('refuses merge queues and disallowed merge methods', async () => {
     const queue = gated(strictClassic, [ciRule(), { type: 'merge_queue', parameters: {} }]);
@@ -339,6 +350,18 @@ describe('GitHub ruleset bypass and linear history', () => {
         await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
       }
     }
+  });
+  test('a transport failure on ruleset detail never merges', async () => {
+    const g = gated(notProtected, [ciRule()], () => { throw new Error('down'); });
+    await expect(g.merge()).rejects.toMatchObject({ code: 'github_transport' }); expect(g.calls.puts).toBe(0);
+  });
+  test('protects a non-main base by its own encoded name', async () => {
+    const g = gated(notProtected, [ciRule()], bypass('never'), 'release/1.0');
+    expect(await g.gh.merge(4, A, 'merge', { base: 'release/1.0', baseHead: B })).toEqual({ sha: B }); expect(g.calls.puts).toBe(1);
+    expect(g.calls.paths).toContain('/repos/acme/repo/branches/release%2F1.0/protection');
+    expect(g.calls.paths).toContain('/repos/acme/repo/rules/branches/release%2F1.0?per_page=100&page=1');
+    expect(g.calls.paths).toContain('/repos/acme/repo/branches/release%2F1.0');
+    expect(g.calls.paths.filter(p => p.includes('/main'))).toEqual([]);
   });
   test('counts a ruleset only while it is active', async () => {
     for (const enforcement of ['disabled', 'evaluate']) {

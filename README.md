@@ -181,16 +181,17 @@ cleanup = true
   `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
   `merge`, `squash` or `rebase`.
 - **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
-  repository permissions for pull requests, checks and metadata (read, which
-  covers repository rules). Add administration (read) to let Tracks read classic
-  branch protection. Tracks always requests classic protection, even when the
-  base uses only rulesets. A fine-grained or app token without administration
-  (read) may get 403, which blocks merge. An account without administration
-  access often gets 404 instead, and Tracks treats a 404 as no classic
-  protection. A ruleset with a required check still passes then, but classic
-  protection alone is not visible and the base is refused for lacking a required
-  check. Any other failure, such as 403 or a server error, blocks merge.
-  Configure Git transport authentication separately.
+  repository permissions for pull requests, checks, commit statuses and metadata
+  (read, which covers repository rules). Add administration (read) to let
+  Tracks read classic branch protection. Tracks always requests classic
+  protection, even when the base uses only rulesets. A fine-grained or app token
+  without administration (read) may get 403, which blocks merge. An account
+  without administration access often gets 404 instead, and Tracks treats a 404
+  as no classic protection. A ruleset with a required check that is active and
+  cannot be bypassed by the account still passes then, but classic protection
+  alone is not visible and the base is refused for lacking a required check. Any
+  other failure, such as 403 or a server error, blocks merge. Configure Git
+  transport authentication separately.
 - **Protect the base.** Tracks reads classic branch protection and the active
   repository and organization rules for the base branch
   (`GET /repos/{owner}/{repo}/rules/branches/{branch}`). Merge needs at least
@@ -203,8 +204,13 @@ cleanup = true
   Unreadable or malformed protection or rules data blocks merge. A ruleset
   counts only when it is active and its `current_user_can_bypass` is `never` for
   the token's account, like administrator enforcement on classic protection.
-  Tracks reads that detail for each ruleset that supplies a required check, so
-  an inactive (`disabled` or `evaluate`) ruleset never counts. Bypass rights of
+  Tracks reads that detail (`current_user_can_bypass` and `enforcement`) for
+  each ruleset that supplies a required check, only when classic protection does
+  not already satisfy, so an inactive (`disabled` or `evaluate`) ruleset never
+  counts. Tracks checks merge methods only against ruleset `pull_request` rules.
+  GitHub enforces the repository-level merge-method settings (allow merge
+  commit, squash and rebase) at merge time, and a refusal there leaves a
+  recovery journal to resolve with `tracks recover`. Bypass rights of
   other accounts are not visible, so review those on the host. New PRs start as
   drafts. Mark them ready in GitHub, which controls hosted status and merge
   eligibility.
