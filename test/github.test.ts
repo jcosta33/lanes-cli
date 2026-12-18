@@ -298,6 +298,19 @@ describe('GitHub base protection', () => {
     await slash.requireProtectedBase('release/1.0', 'merge');
     expect(paths).toEqual(['/repos/acme/repo/branches/release%2F1.0/protection', '/repos/acme/repo/rules/branches/release%2F1.0']);
   });
+  test('linear history alone never satisfies protection', async () => {
+    const history = { required_linear_history: { enabled: true }, enforce_admins: { enabled: true } };
+    for (const checks of [{ required_status_checks: { strict: false, contexts: ['ci'] } }, {}]) {
+      const g = gated({ ...checks, ...history }, []);
+      await expect(g.merge('squash')).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('rejects an invalid merge strategy before any request', async () => {
+    const g = gated(strictClassic, []);
+    // @ts-expect-error deliberately outside the strategy union
+    await expect(g.gh.merge(4, A, 'fast-forward', { base: 'main', baseHead: B })).rejects.toMatchObject({ code: 'github_input' });
+    expect(g.calls.paths).toEqual([]); expect(g.calls.puts).toBe(0);
+  });
 });
 
 describe('GitHub ruleset bypass and linear history', () => {
@@ -332,6 +345,12 @@ describe('GitHub ruleset bypass and linear history', () => {
     await expect(none.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(none.calls.puts).toBe(0);
     const failing = gated(notProtected, [ciIn(1), ciIn(2)], (id: string) => id === '1' ? bypass('never') : new Response('{}', { status: 500 }));
     await expect(failing.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(failing.calls.puts).toBe(0);
+  });
+  test('a ruleset this account cannot bypass counts whatever its order among bypassable ones', async () => {
+    for (const order of [['never', 'always'], ['always', 'never']]) {
+      const g = gated(notProtected, [ciIn(1), ciIn(2)], (id: string) => bypass(order[Number(id) - 1]));
+      await g.merge(); expect(g.calls.puts).toBe(1); expect(g.calls.rulesets).toEqual(['1', '2']);
+    }
   });
   test('ignores rulesets that supply no check and requests each id once', async () => {
     const g = gated(notProtected, [ciIn(3), ciIn(3), ciRule({ required_status_checks: [] }), { ...prRule(), ruleset_id: 9 }]);
