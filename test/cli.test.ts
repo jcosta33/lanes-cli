@@ -202,3 +202,29 @@ test("local readiness separates review evidence from approval", () => {
     rmSync(d + "-lanes", { recursive: true, force: true });
   }
 }, 30000);
+
+test("ready is a registered command with strict parsing and a provider guard", () => {
+  const d = setup();
+  try {
+    const missing = tracks(d, "ready");
+    expect(missing.status).not.toBe(0);
+    expect(missing.body.error.code).toBe("USAGE");
+    expect(missing.body.error.message).toBe("Exactly one track ID is required");
+    const bogus = tracks(d, "ready", "x", "--bogus");
+    expect(bogus.status).not.toBe(0);
+    expect(bogus.body.error.code).toBe("USAGE");
+    expect(bogus.body.error.message).toContain("Unknown option");
+    expect(tracks(d, "open", "x").status).toBe(0);
+    const local = tracks(d, "ready", "x", "--non-interactive");
+    expect(local.status).not.toBe(0);
+    expect(local.body.ok).toBe(false);
+    expect(local.body.error.code).toBe("DELIVERY_BLOCKED");
+    expect(local.body.error.message).toBe("Only GitHub tracks have draft pull requests");
+    const help = cmd(d, process.execPath, [cli, "--help"]);
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain("ready");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+    rmSync(d + "-lanes", { recursive: true, force: true });
+  }
+});

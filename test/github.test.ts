@@ -157,8 +157,13 @@ describe('GitHub markReady', () => {
   test('refuses error responses and conversions that are not confirmed', async () => {
     const errored = client(url => url.pathname === '/graphql' ? { ...success, errors: [{ message: 'denied' }] } : draftPull);
     await expect(errored.markReady(4, A)).rejects.toThrow('Cannot mark pull request ready');
-    const stillDraft = client(url => url.pathname === '/graphql' ? { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: true } } } } : draftPull);
-    await expect(stillDraft.markReady(4, A)).rejects.toThrow();
+    // The first pull is a draft; the REST re-pull afterwards reports ready, so only the mutation response says it is still a draft.
+    let converted = false;
+    const stillDraft = client(url => {
+      if (url.pathname === '/graphql') { converted = true; return { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: true } } } }; }
+      return converted ? pull : draftPull;
+    });
+    await expect(stillDraft.markReady(4, A)).rejects.toThrow('still a draft');
     const unconfirmed = client(url => url.pathname === '/graphql' ? success : draftPull);
     await expect(unconfirmed.markReady(4, A)).rejects.toThrow('not marked ready');
     const malformed = client(url => url.pathname === '/graphql' ? { data: null } : draftPull);
