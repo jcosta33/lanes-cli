@@ -69,8 +69,9 @@ describe('GitHub adapter', () => {
     let sent: unknown;
     const gh = client((url, init) => { if (url.pathname.endsWith('/protection')) return { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: true } }; if (url.pathname.includes('/rules/branches/')) return []; if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } }; if (url.pathname.endsWith('/merge')) { sent = JSON.parse(String(init.body)); return { merged: true, sha: B }; } return pull; });
     expect(await gh.merge(4, A, 'squash', { base: 'main', baseHead: B })).toEqual({ sha: B }); expect(sent).toEqual({ sha: A, merge_method: 'squash' });
-    const unsafe = client(url => url.pathname.endsWith('/protection') ? { required_status_checks: { strict: false }, enforce_admins: { enabled: true } } : url.pathname.includes('/rules/branches/') ? [] : pull);
-    await expect(unsafe.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toThrow();
+    // The base head matches, so only the protection check can make this fail.
+    const unsafe = client(url => url.pathname.endsWith('/protection') ? { required_status_checks: { strict: false }, enforce_admins: { enabled: true } } : url.pathname.includes('/rules/branches/') ? [] : url.pathname.endsWith('/branches/main') ? { commit: { sha: B } } : pull);
+    await expect(unsafe.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toMatchObject({ code: 'github_protection' });
     const draft = client(() => ({ ...pull, draft: true })); await expect(draft.merge(4, A, 'merge', { base: 'main', baseHead: B })).rejects.toThrow();
   });
   test('rejects changed base, unprotected base and mismatched check revisions', async () => {
@@ -423,5 +424,50 @@ describe('GitHub ruleset bypass and linear history', () => {
       await g.merge('squash'); await g.merge('rebase'); expect(g.calls.puts).toBe(2);
     }
     const plain = gated(notProtected, [ciRule()]); await plain.merge('merge'); expect(plain.calls.puts).toBe(1);
+  });
+  test('rule types are honoured regardless of rule order or whether a check rule is present', async () => {
+    const queue = { type: 'merge_queue' };
+    const cases: [string, unknown[], Strategy][] = [
+      ['queue', [queue], 'merge'], ['restricted methods', [prRule(['squash'])], 'merge'], ['linear history', [linear], 'merge'],
+    ];
+    for (const [label, rules, strategy] of cases) {
+      const variants = [gated(strictClassic, rules), gated(notProtected, [...rules, ciRule()]), gated(notProtected, [ciRule(), ...rules])];
+      for (const [i, g] of variants.entries()) {
+        const err = await g.merge(strategy).catch(e => e);
+        expect({ label, i, code: err.code }).toEqual({ label, i, code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+      }
+    }
+  });
+  test('unknown or oddly cased bypass and enforcement values never pass', async () => {
+    for (const detail of [bypass('Never'), bypass('sometimes'), bypass(''), bypass('never', 'Active'), bypass('never', 'enabled'), bypass('never', '')]) {
+      const g = gated(notProtected, [ciRule()], detail);
+      const err = await g.merge().catch(e => e);
+      expect(['github_protection', 'github_response']).toContain(err.code); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('refuses check rules missing required parameters or a ruleset id, even under passing classic protection', async () => {
+    const without = (key: string) => { const rule = ciRule(); delete (rule.parameters as Record<string, unknown>)[key]; return rule; };
+    const { ruleset_id: _gone, ...noIdEmpty } = ciRule({ required_status_checks: [] });
+    const cases: [unknown, unknown][] = [
+      [strictClassic, without('strict_required_status_checks_policy')], [strictClassic, without('required_status_checks')],
+      [strictClassic, noIdEmpty], [notProtected, noIdEmpty],
+    ];
+    for (const [classic, rule] of cases) {
+      const g = gated(classic, [rule]);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('refuses empty check names in classic protection and rulesets', async () => {
+    const admins = { enforce_admins: { enabled: true } };
+    for (const g of [
+      gated({ required_status_checks: { strict: true, contexts: [''] }, ...admins }, []),
+      gated({ required_status_checks: { strict: true, checks: [{ context: '' }] }, ...admins }, []),
+      gated(notProtected, [ciRule({ required_status_checks: [{ context: '' }] })]),
+      gated(strictClassic, [ciRule({ required_status_checks: [{ context: '' }] })]),
+    ]) { await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0); }
+  });
+  test('stops reading rules at the pagination limit', async () => {
+    const g = gated(strictClassic, () => Array.from({ length: 100 }, () => ({ type: 'deletion' })));
+    await expect(g.merge()).rejects.toMatchObject({ message: expect.stringContaining('pagination limit') }); expect(g.calls.puts).toBe(0);
   });
 });
