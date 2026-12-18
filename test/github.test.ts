@@ -618,6 +618,42 @@ describe('GitHub ruleset bypass and linear history', () => {
       }
     }
   });
+  test('a classic protection read failing with any non-404 HTTP status blocks, even with a passing ruleset', async () => {
+    for (const status of [400, 410, 422, 429]) {
+      const g = gated(() => new Response('{}', { status }), [ciRule()]);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('a failing later rules page blocks and never returns the partial list', async () => {
+    const filler = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
+    const failAt = (failing: number, status: number) => (url: URL) => {
+      const page = Number(url.searchParams.get('page'));
+      if (page === failing) return new Response('{}', { status });
+      return page === 1 ? [ciRule(), ...filler.slice(1)] : page < failing ? filler : [];
+    };
+    for (const [failing, status, code] of [[2, 500, 'github_http'], [2, 404, 'github_http'], [2, 403, 'github_auth'], [3, 500, 'github_http'], [3, 404, 'github_http']] as const) {
+      // The first page alone would pass, so only the failing later page can block.
+      const g = gated(strictClassic, failAt(failing, status));
+      await expect(g.merge()).rejects.toMatchObject({ code }); expect(g.calls.puts).toBe(0);
+      expect(g.calls.paths).toContain(`/repos/acme/repo/rules/branches/main?per_page=100&page=${failing}`);
+      const open = gated(notProtected, failAt(failing, status));
+      await expect(open.merge()).rejects.toMatchObject({ code }); expect(open.calls.puts).toBe(0);
+    }
+  });
+  test('a null inside a required status checks rule is malformed, not empty', async () => {
+    for (const rule of [ciRule({ required_status_checks: null }), { ...ciRule(), parameters: null }]) {
+      for (const classic of [notProtected, strictClassic]) {
+        const g = gated(classic, [rule]);
+        await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+      }
+    }
+  });
+  test('enforcement values merely resembling "active" never pass', async () => {
+    for (const enforcement of ['inactive', 'activated', 'active ', ' active', 'active,evaluate', 'not_active']) {
+      const g = gated(notProtected, [ciRule()], bypass('never', enforcement));
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+    }
+  });
   test('stops reading rules at the pagination limit', async () => {
     const g = gated(strictClassic, () => Array.from({ length: 100 }, () => ({ type: 'deletion' })));
     await expect(g.merge()).rejects.toMatchObject({ message: expect.stringContaining('pagination limit') }); expect(g.calls.puts).toBe(0);
