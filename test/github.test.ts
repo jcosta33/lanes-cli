@@ -150,6 +150,7 @@ describe('GitHub markReady', () => {
     const count = (init: RequestInit) => { if (init.method === 'POST') posts++; };
     await expect(client((_u, i) => { count(i); return { ...draftPull, state: 'closed' }; }).markReady(4, A)).rejects.toThrow('not eligible');
     await expect(client((_u, i) => { count(i); return { ...draftPull, merged: true, state: 'closed' }; }).markReady(4, A)).rejects.toThrow('not eligible');
+    await expect(client((_u, i) => { count(i); return { ...draftPull, merged: true }; }).markReady(4, A)).rejects.toThrow('not eligible');
     await expect(client((_u, i) => { count(i); return draftPull; }).markReady(4, B)).rejects.toThrow('not eligible');
     await expect(client((_u, i) => { count(i); return { ...pull, draft: true }; }).markReady(4, A)).rejects.toThrow('Malformed');
     await expect(client((_u, i) => { count(i); return { ...draftPull, node_id: '' }; }).markReady(4, A)).rejects.toThrow('Malformed');

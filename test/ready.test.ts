@@ -47,9 +47,13 @@ async function scenario(
     baseRef: "main",
     headRef: "lanes/feature",
     headRepo: "acme/repo",
+    baseRepo: "acme/repo",
     number: 1,
     creates: 0,
     mode: "ok" as Mode,
+    // When set, each pull read consumes one, and the pull converts to ready
+    // elsewhere (outside this client) once none are left.
+    draftReads: undefined as number | undefined,
     mutations: [] as string[],
     patches: [] as unknown[],
   };
@@ -69,7 +73,11 @@ async function scenario(
       sha: host.head,
       repo: { full_name: host.headRepo },
     },
-    base: { ref: host.baseRef, sha: host.base, repo: { full_name: "acme/repo" } },
+    base: {
+      ref: host.baseRef,
+      sha: host.base,
+      repo: { full_name: host.baseRepo },
+    },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -134,8 +142,13 @@ async function scenario(
         host.creates++;
         return json({ number: 1 });
       }
-      if (path === `${prefix}/pulls/1` && req.method === "GET")
+      if (path === `${prefix}/pulls/1` && req.method === "GET") {
+        if (host.draftReads !== undefined) {
+          if (host.draftReads > 0) host.draftReads--;
+          else host.draft = false;
+        }
         return json(pull());
+      }
       if (path === `${prefix}/pulls/1` && req.method === "PATCH") {
         host.patches.push(await req.json());
         return json(pull());
@@ -224,9 +237,11 @@ type Harness = {
     baseRef: string;
     headRef: string;
     headRepo: string;
+    baseRepo: string;
     number: number;
     creates: number;
     mode: Mode;
+    draftReads: number | undefined;
     mutations: string[];
     patches: unknown[];
   };
@@ -427,14 +442,27 @@ test(
         run({ kind: "ready", id: "feature" }, h.owner),
       ).rejects.toThrow("Cannot mark pull request ready");
       expect(h.host.draft).toBe(true);
+      // The failure leaves the journal pending until it is recovered.
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
       expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
         recovered: "no-effect",
       });
+      await h.noPending();
       h.host.mode = "stays-draft";
       await expect(
         run({ kind: "ready", id: "feature" }, h.owner),
-      ).rejects.toThrow();
+      ).rejects.toThrow("Pull request is still a draft after conversion");
       expect(h.host.draft).toBe(true);
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "no-effect",
+      });
+      await h.noPending();
+      expect(h.host.mutations).toEqual(["PR_node1", "PR_node1"]);
     }),
   T,
 );
@@ -749,6 +777,158 @@ test(
       expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
         recovered: "ready",
       });
+    }),
+  T,
+);
+
+test(
+  "ready and its dry run reject a pull request that drifted, draft or not, without mutating",
+  async () => {
+    const drift: Array<[string, (h: Harness) => void]> = [
+      ["head", (h) => (h.host.head = "e".repeat(40))],
+      ["closed", (h) => (h.host.state = "closed")],
+      [
+        "merged and closed",
+        (h) => {
+          h.host.state = "closed";
+          h.host.merged = true;
+        },
+      ],
+      ["merged but open", (h) => (h.host.merged = true)],
+      ["head repository", (h) => (h.host.headRepo = "fork/repo")],
+      ["base head", (h) => (h.host.base = "f".repeat(40))],
+      ["head branch", (h) => (h.host.headRef = "lanes/other")],
+      ["base branch", (h) => (h.host.baseRef = "elsewhere")],
+    ];
+    for (const [name, change] of drift)
+      await scenario("github", async (h) => {
+        await h.publish();
+        change(h);
+        for (const draft of [true, false]) {
+          h.host.draft = draft;
+          for (const dryRun of [false, true])
+            await expect(
+              ready(h, dryRun),
+              `${name} (draft=${draft}, dryRun=${dryRun})`,
+            ).rejects.toThrow("does not match");
+          expect(h.host.draft).toBe(draft);
+          expect(h.host.mutations).toEqual([]);
+          await h.noPending();
+        }
+      });
+  },
+  T * 8,
+);
+
+test(
+  "recovery of a pending ready is refused to a non-owner and keeps the journal",
+  async () => {
+    for (const [mode, recovered] of [
+      ["convert-then-500", "ready"],
+      ["fail-before-convert", "no-effect"],
+    ] as const)
+      await scenario("github", async (h) => {
+        await h.publish();
+        h.host.mode = mode;
+        await expect(ready(h)).rejects.toThrow("HTTP 500");
+        const converted = h.host.draft;
+        await expect(
+          run({ kind: "recover" }, h.other),
+        ).rejects.toThrow("belongs to");
+        await expect(
+          run({ kind: "recover" }, { ...h.other, dryRun: true }),
+        ).rejects.toThrow("belongs to");
+        await expect(
+          run({ kind: "claim", id: "feature" }, h.owner),
+        ).rejects.toThrow("Recover the pending operation");
+        expect(h.host.draft).toBe(converted);
+        expect(h.host.mutations).toEqual(["PR_node1"]);
+        expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+          recovered,
+        });
+        await h.noPending();
+      });
+  },
+  T * 2,
+);
+
+test(
+  "ready rejects a pull request whose base repository is not the configured one",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.baseRepo = "fork/repo";
+      for (const draft of [true, false]) {
+        h.host.draft = draft;
+        await expect(ready(h)).rejects.toThrow("identity mismatch");
+        await expect(ready(h, true)).rejects.toThrow("identity mismatch");
+        expect(h.host.mutations).toEqual([]);
+        await h.noPending();
+      }
+    }),
+  T,
+);
+
+test(
+  "ready reports no change when the pull request is converted elsewhere before the mutation",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      // The first read sees a draft; the read inside markReady sees it ready.
+      h.host.draftReads = 1;
+      expect(await ready(h)).toMatchObject({ changed: false, draft: false });
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(false);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "recovery of a pending ready is refused when the delivery scope changed",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(ready(h)).rejects.toThrow("HTTP 500");
+      const api = process.env.LANES_GITHUB_API_URL;
+      process.env.LANES_GITHUB_API_URL = "http://127.0.0.1:9/";
+      try {
+        await expect(run({ kind: "recover" }, h.owner)).rejects.toThrow(
+          "Delivery scope changed",
+        );
+      } finally {
+        process.env.LANES_GITHUB_API_URL = api;
+      }
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+      });
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "a dry run of recovery reports the pending ready without recovering it",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(ready(h)).rejects.toThrow("HTTP 500");
+      expect(
+        await run({ kind: "recover" }, { ...h.owner, dryRun: true }),
+      ).toEqual({ dryRun: true, kind: "ready", id: "feature" });
+      await expect(
+        run({ kind: "claim", id: "feature" }, h.owner),
+      ).rejects.toThrow("Recover the pending operation");
+      expect(h.host.mutations).toEqual(["PR_node1"]);
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+      });
+      await h.noPending();
     }),
   T,
 );
