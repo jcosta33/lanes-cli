@@ -181,11 +181,11 @@ cleanup = true
   `remote = "origin"`, `requirePublication = true` and a merge `strategy` of
   `merge`, `squash` or `rebase`.
 - **Provide access.** Set `GH_TOKEN` or `GITHUB_TOKEN` in the environment with
-  repository permissions for pull requests, checks, commit statuses and metadata
-  (read, which covers reading the rules that apply to a branch). A GitHub App token
-  also needs rulesets (read) to read each ruleset's details; fine-grained personal
-  tokens may need the same. Add administration (read) to let Tracks read classic
-  branch protection. Tracks always requests classic
+  repository permissions: contents (read and write), pull requests (read and
+  write), checks (read), commit statuses (read) and metadata (read, which covers
+  reading the rules that apply to a branch). A GitHub App token also needs
+  rulesets (read) to read each ruleset's details. Add administration (read) to
+  let Tracks read classic branch protection. Tracks always requests classic
   protection, even when the base uses only rulesets. A fine-grained or app token
   without administration (read) may get 403, which blocks merge. An account
   without administration access often gets 404 instead, and Tracks treats a 404
