@@ -7,7 +7,13 @@ import { spawnSync } from "node:child_process";
 import { run } from "../src/core";
 
 // The only network endpoint is this loopback server; the Git remote is a local bare repo.
-type Protection = "classic" | "ruleset" | "both" | "none" | "unreadable";
+type Protection =
+  | "classic"
+  | "ruleset"
+  | "both"
+  | "none"
+  | "unreadable"
+  | "bypassable";
 for (const [optIn, protection] of [
   [false, "classic"],
   [true, "classic"],
@@ -117,7 +123,9 @@ async function hostedFlow(optIn: boolean, initialProtection: Protection) {
         if (protection === "unreadable")
           return json({ message: "unavailable" }, 500);
         return json(
-          protection === "ruleset" || protection === "both"
+          protection === "ruleset" ||
+            protection === "both" ||
+            protection === "bypassable"
             ? [
                 {
                   type: "required_status_checks",
@@ -136,6 +144,11 @@ async function hostedFlow(optIn: boolean, initialProtection: Protection) {
             : [],
         );
       }
+      if (path === `${prefix}/rulesets/7` && req.method === "GET")
+        return json({
+          current_user_can_bypass:
+            protection === "bypassable" ? "always" : "never",
+        });
       if (path === `${prefix}/pulls` && req.method === "GET")
         return json(creates ? [pull()] : []);
       if (path === `${prefix}/pulls` && req.method === "POST") {
@@ -363,6 +376,7 @@ async function hostedFlow(optIn: boolean, initialProtection: Protection) {
     for (const [mode, blocker] of [
       ["none", "required status check"],
       ["unreadable", "HTTP 500"],
+      ["bypassable", "bypass"],
     ] as const) {
       protection = mode;
       const refused = await readiness();

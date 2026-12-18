@@ -532,7 +532,9 @@ export class GitHub {
   // Active rules that apply to the branch, from repository and organization rulesets.
   private async branchRules(branch: string): Promise<{
     contexts: string[];
+    checkRulesets: number[];
     mergeQueue: boolean;
+    linearHistory: boolean;
     allowedMethods?: string[];
   }> {
     const rules = await this.pages(
@@ -540,22 +542,33 @@ export class GitHub {
     );
     const result: {
       contexts: string[];
+      checkRulesets: number[];
       mergeQueue: boolean;
+      linearHistory: boolean;
       allowedMethods?: string[];
-    } = { contexts: [], mergeQueue: false };
+    } = {
+      contexts: [],
+      checkRulesets: [],
+      mergeQueue: false,
+      linearHistory: false,
+    };
     for (const raw of rules) {
       const rule = object(raw);
       const type = string(rule.type);
       if (type === "required_status_checks") {
         const parameters = object(rule.parameters);
         bool(parameters.strict_required_status_checks_policy);
-        result.contexts.push(
-          ...array(parameters.required_status_checks).map((item) =>
-            string(object(item).context),
-          ),
+        const rulesetId = number(rule.ruleset_id);
+        const contexts = array(parameters.required_status_checks).map((item) =>
+          string(object(item).context),
         );
+        result.contexts.push(...contexts);
+        if (contexts.length > 0 && !result.checkRulesets.includes(rulesetId))
+          result.checkRulesets.push(rulesetId);
       } else if (type === "merge_queue") {
         result.mergeQueue = true;
+      } else if (type === "required_linear_history") {
+        result.linearHistory = true;
       } else if (type === "pull_request" && rule.parameters !== undefined) {
         const methods = object(rule.parameters).allowed_merge_methods;
         if (methods === undefined) continue;
@@ -566,6 +579,15 @@ export class GitHub {
       }
     }
     return result;
+  }
+  // What this token's account may do to a ruleset: always, pull_requests_only, never or exempt.
+  private async rulesetBypass(id: number): Promise<string> {
+    const value = object(
+      await this.request(`${this.root}/rulesets/${id}`),
+    ).current_user_can_bypass;
+    if (typeof value !== "string")
+      throw new LanesError("github_response", "Malformed GitHub response");
+    return value;
   }
   async requireProtectedBase(
     branch: string,
@@ -580,10 +602,23 @@ export class GitHub {
       refuse("Base uses a merge queue, which Tracks cannot merge through");
     if (rules.allowedMethods && !rules.allowedMethods.includes(strategy))
       refuse(`Base rules do not allow the ${strategy} merge method`);
-    if (!classic && rules.contexts.length === 0)
+    if (strategy === "merge" && rules.linearHistory)
+      refuse(
+        "Base rules require linear history, which the merge method cannot satisfy",
+      );
+    if (classic) return;
+    if (rules.contexts.length === 0)
       refuse(
         "Base needs an enforced required status check from branch protection (strict, administrators included) or a ruleset",
       );
+    // A ruleset only counts when this account cannot bypass it, like administrator enforcement on classic protection.
+    const reported: string[] = [];
+    for (const id of rules.checkRulesets)
+      reported.push(await this.rulesetBypass(id));
+    if (reported.includes("never")) return;
+    refuse(
+      `Base rulesets with required checks can be bypassed by this account (current_user_can_bypass: ${[...new Set(reported)].join(", ")})`,
+    );
   }
   async merge(
     n: number,

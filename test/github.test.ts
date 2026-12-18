@@ -129,13 +129,16 @@ const strictClassic = { required_status_checks: { strict: true, contexts: ['ci']
 const ciRule = (extra: Record<string, unknown> = {}) => ({ type: 'required_status_checks', ruleset_source_type: 'Repository', ruleset_id: 1, parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'ci' }], ...extra } });
 const prRule = (methods?: string[]) => ({ type: 'pull_request', parameters: { required_approving_review_count: 1, ...(methods ? { allowed_merge_methods: methods } : {}) } });
 const notProtected = () => new Response(JSON.stringify({ message: 'Branch not protected' }), { status: 404 });
+const bypass = (value: unknown) => ({ current_user_can_bypass: value });
 // Simulated protection endpoints. `classic` and `rules` may be a Response to simulate failures.
-function gated(classic: unknown, rules: unknown) {
-  const calls = { puts: 0, paths: [] as string[] };
+// `rulesets` serves GET /rulesets/{id}: a function of the id, or a value; rulesets default to "never" bypass.
+function gated(classic: unknown, rules: unknown, rulesets: unknown = bypass('never')) {
+  const calls = { puts: 0, paths: [] as string[], rulesets: [] as string[] };
   const gh = client((url, init) => {
     calls.paths.push(url.pathname + url.search);
     if (url.pathname.endsWith('/protection')) return typeof classic === 'function' ? classic() : classic;
     if (url.pathname.includes('/rules/branches/')) return typeof rules === 'function' ? rules(url) : rules;
+    if (url.pathname.includes('/rulesets/')) { const id = url.pathname.split('/').at(-1)!; calls.rulesets.push(id); return typeof rulesets === 'function' ? rulesets(id) : rulesets; }
     if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } };
     if (url.pathname.endsWith('/merge')) { calls.puts++; expect(init.method).toBe('PUT'); return { merged: true, sha: B }; }
     return pull;
@@ -281,5 +284,68 @@ describe('GitHub base protection', () => {
     const slash = client(url => { paths.push(url.pathname); return url.pathname.endsWith('/protection') ? strictClassic : []; });
     await slash.requireProtectedBase('release/1.0', 'merge');
     expect(paths).toEqual(['/repos/acme/repo/branches/release%2F1.0/protection', '/repos/acme/repo/rules/branches/release%2F1.0']);
+  });
+});
+
+describe('GitHub ruleset bypass and linear history', () => {
+  const ciIn = (id: unknown) => ({ ...ciRule(), ruleset_id: id });
+  const linear = { type: 'required_linear_history' };
+  test('accepts a ruleset that this account can never bypass and reads its detail', async () => {
+    const g = gated(notProtected, [ciRule()]);
+    await g.merge(); expect(g.calls.puts).toBe(1); expect(g.calls.paths).toContain('/repos/acme/repo/rulesets/1');
+  });
+  test('refuses a ruleset this account can bypass, naming the reported value', async () => {
+    for (const value of ['always', 'pull_requests_only', 'exempt']) {
+      const g = gated(notProtected, [ciRule()], bypass(value));
+      const err = await g.merge().catch(e => e);
+      expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('bypass'); expect(String(err.message)).toContain(value); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('refuses unreadable ruleset details', async () => {
+    for (const detail of [{}, bypass(undefined), bypass(null), bypass(true), bypass(1), [], null, 'never']) {
+      const g = gated(notProtected, [ciRule()], detail);
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+    }
+    for (const status of [404, 500, 403]) {
+      const g = gated(notProtected, [ciRule()], () => new Response('{}', { status }));
+      await expect(g.merge()).rejects.toMatchObject({ code: status === 403 ? 'github_auth' : 'github_http' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('passes when any check-supplying ruleset cannot be bypassed', async () => {
+    const detail = (id: string) => bypass(id === '2' ? 'never' : 'always');
+    const g = gated(notProtected, [ciIn(1), ciIn(2)], detail);
+    await g.merge(); expect(g.calls.puts).toBe(1);
+    const none = gated(notProtected, [ciIn(1), ciIn(2)], bypass('always'));
+    await expect(none.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(none.calls.puts).toBe(0);
+    const failing = gated(notProtected, [ciIn(1), ciIn(2)], (id: string) => id === '1' ? bypass('never') : new Response('{}', { status: 500 }));
+    await expect(failing.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(failing.calls.puts).toBe(0);
+  });
+  test('ignores rulesets that supply no check and requests each id once', async () => {
+    const g = gated(notProtected, [ciIn(3), ciIn(3), ciRule({ required_status_checks: [] }), { ...prRule(), ruleset_id: 9 }]);
+    await g.merge(); expect(g.calls.rulesets).toEqual(['3']);
+    const two = gated(notProtected, [ciIn(5), ciIn(6), ciIn(5)], bypass('always'));
+    await expect(two.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(two.calls.rulesets).toEqual(['5', '6']);
+  });
+  test('does not fetch rulesets when classic protection already satisfies', async () => {
+    const g = gated(strictClassic, [ciRule()], bypass('always'));
+    await g.merge(); expect(g.calls.puts).toBe(1); expect(g.calls.paths.some(p => p.includes('/rulesets/'))).toBe(false);
+  });
+  test('refuses rule items without a usable ruleset id', async () => {
+    const { ruleset_id: _gone, ...noId } = ciRule();
+    for (const rule of [noId, ciIn('x'), ciIn(0), ciIn(1.5), ciIn(null)]) {
+      for (const classic of [notProtected, strictClassic]) {
+        const g = gated(classic, [rule]);
+        await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+      }
+    }
+  });
+  test('refuses the merge method under required linear history', async () => {
+    for (const classic of [notProtected, strictClassic]) {
+      const g = gated(classic, [ciRule(), linear]);
+      const err = await g.merge('merge').catch(e => e);
+      expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('linear history'); expect(g.calls.puts).toBe(0);
+      await g.merge('squash'); await g.merge('rebase'); expect(g.calls.puts).toBe(2);
+    }
+    const plain = gated(notProtected, [ciRule()]); await plain.merge('merge'); expect(plain.calls.puts).toBe(1);
   });
 });

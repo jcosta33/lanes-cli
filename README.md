@@ -184,12 +184,13 @@ cleanup = true
   repository permissions for pull requests, checks and metadata (read, which
   covers repository rules). Add administration (read) to let Tracks read classic
   branch protection. Tracks always requests classic protection, even when the
-  base uses only rulesets. GitHub answers 404 to an account without
-  administration access, and Tracks treats a 404 as no classic protection. A
-  ruleset with a required check still passes then, but classic protection alone
-  is not visible and the base is refused for lacking a required check. Any other
-  failure, such as 403 or a server error, blocks merge. Configure Git transport
-  authentication separately.
+  base uses only rulesets. A fine-grained or app token without administration
+  (read) may get 403, which blocks merge. An account without administration
+  access often gets 404 instead, and Tracks treats a 404 as no classic
+  protection. A ruleset with a required check still passes then, but classic
+  protection alone is not visible and the base is refused for lacking a required
+  check. Any other failure, such as 403 or a server error, blocks merge.
+  Configure Git transport authentication separately.
 - **Protect the base.** Tracks reads classic branch protection and the active
   repository and organization rules for the base branch
   (`GET /repos/{owner}/{repo}/rules/branches/{branch}`). Merge needs at least
@@ -197,10 +198,13 @@ cleanup = true
   with strict up-to-date checks, administrator enforcement and a required
   context, or a ruleset with a required status check (strict checks are not
   required for rulesets). Merge also refuses a base whose rules require a merge
-  queue or do not allow the configured `strategy`. Unreadable or malformed
-  protection or rules data blocks merge. The rules API does not list bypass
-  actors, so Tracks cannot see who may bypass a ruleset; review those settings
-  on the host. New PRs start as drafts. Mark them ready in GitHub, which
+  queue or do not allow the configured `strategy`, and refuses the `merge`
+  method when a ruleset requires linear history. Unreadable or malformed
+  protection or rules data blocks merge. Tracks reads
+  `current_user_can_bypass` of each ruleset that supplies a required check and
+  accepts the ruleset only when it is `never` for the token's account, like
+  administrator enforcement on classic protection. Bypass rights of other
+  accounts are not visible, so review those on the host. New PRs start as drafts. Mark them ready in GitHub, which
   controls hosted status and merge eligibility.
 - **Simulate hosting in tests.** Set `LANES_GITHUB_API_URL` to an explicit loopback
   HTTP service and use `LANES_GITHUB_TEST_TOKEN`. Tracks keeps real GitHub tokens
