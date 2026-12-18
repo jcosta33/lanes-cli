@@ -355,6 +355,20 @@ describe('GitHub ruleset bypass and linear history', () => {
     const g = gated(notProtected, [ciRule()], () => { throw new Error('down'); });
     await expect(g.merge()).rejects.toMatchObject({ code: 'github_transport' }); expect(g.calls.puts).toBe(0);
   });
+  test('reads organization rulesets by id with inherited rulesets included, and never treats a failed lookup as no bypass', async () => {
+    const orgRule = { ...ciRule(), ruleset_source_type: 'Organization', ruleset_source: 'acme', ruleset_id: 77 };
+    const org = (value: string) => ({ source_type: 'Organization', enforcement: 'active', current_user_can_bypass: value });
+    const ok = gated(notProtected, [orgRule], org('never'));
+    await ok.merge(); expect(ok.calls.puts).toBe(1);
+    const detail = ok.calls.paths.filter(p => p.includes('/rulesets/'));
+    expect(detail).toHaveLength(1); expect(detail[0]!.split('?')[0]).toBe('/repos/acme/repo/rulesets/77'); expect(detail[0]).not.toContain('includes_parents=false');
+    const missing = gated(notProtected, [orgRule], () => new Response('{}', { status: 404 }));
+    await expect(missing.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(missing.calls.puts).toBe(0);
+    const open = gated(notProtected, [orgRule], org('always'));
+    await expect(open.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(open.calls.puts).toBe(0);
+    const mixed = gated(notProtected, [ciIn(1), orgRule], (id: string) => id === '77' ? new Response('{}', { status: 404 }) : bypass('never'));
+    await expect(mixed.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(mixed.calls.puts).toBe(0);
+  });
   test('protects a non-main base by its own encoded name', async () => {
     const g = gated(notProtected, [ciRule()], bypass('never'), 'release/1.0');
     expect(await g.gh.merge(4, A, 'merge', { base: 'release/1.0', baseHead: B })).toEqual({ sha: B }); expect(g.calls.puts).toBe(1);
