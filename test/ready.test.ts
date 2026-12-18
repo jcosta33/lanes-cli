@@ -548,3 +548,42 @@ test(
     }),
   T,
 );
+
+test(
+  "ready requires the publication base to match the synced target",
+  () =>
+    scenario("github", async (h) => {
+      const c1 = await h.commit("c1");
+      await h.publish();
+      const head = h.host.head;
+      const staleBase = h.host.base;
+      // Advance origin's main to c1, an ancestor of the track head, and sync.
+      const repo = h.owner.cwd;
+      const bare = join(repo, "..", "origin.git");
+      const push = spawnSync("git", ["push", bare, `${c1}:refs/heads/main`], {
+        cwd: repo,
+        encoding: "utf8",
+      });
+      expect(push.status).toBe(0);
+      h.host.base = c1;
+      const synced = await run({ kind: "sync", id: "feature" }, h.owner);
+      expect(synced).toMatchObject({ head, target: { sha: c1 } });
+      expect(c1).not.toBe(staleBase);
+      // The pull request's recorded base is now older than the target, so the
+      // publication is not current even though head and host base both agree.
+      await expect(
+        run({ kind: "ready", id: "feature" }, h.owner),
+      ).rejects.toThrow("Current publication required; publish first");
+      expect(h.host.mutations).toEqual([]);
+      expect(h.host.draft).toBe(true);
+      await h.noPending();
+      // Republishing records the new base, after which ready succeeds.
+      await run({ kind: "publish", id: "feature", title: "Feature" }, h.owner);
+      expect(await run({ kind: "ready", id: "feature" }, h.owner)).toMatchObject(
+        { changed: true, draft: false },
+      );
+      expect(h.host.mutations).toEqual(["PR_node1"]);
+      await h.noPending();
+    }),
+  T,
+);
