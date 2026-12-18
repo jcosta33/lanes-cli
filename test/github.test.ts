@@ -624,21 +624,55 @@ describe('GitHub ruleset bypass and linear history', () => {
       await expect(g.merge()).rejects.toMatchObject({ code: 'github_http' }); expect(g.calls.puts).toBe(0);
     }
   });
-  test('a failing later rules page blocks and never returns the partial list', async () => {
+  test('any failure on a later rules page blocks with its own kind and never returns the partial list', async () => {
     const filler = Array.from({ length: 100 }, () => ({ type: 'deletion' }));
-    const failAt = (failing: number, status: number) => (url: URL) => {
-      const page = Number(url.searchParams.get('page'));
-      if (page === failing) return new Response('{}', { status });
-      return page === 1 ? [ciRule(), ...filler.slice(1)] : page < failing ? filler : [];
-    };
-    for (const [failing, status, code] of [[2, 500, 'github_http'], [2, 404, 'github_http'], [2, 403, 'github_auth'], [3, 500, 'github_http'], [3, 404, 'github_http']] as const) {
-      // The first page alone would pass, so only the failing later page can block.
-      const g = gated(strictClassic, failAt(failing, status));
-      await expect(g.merge()).rejects.toMatchObject({ code }); expect(g.calls.puts).toBe(0);
-      expect(g.calls.paths).toContain(`/repos/acme/repo/rules/branches/main?per_page=100&page=${failing}`);
-      const open = gated(notProtected, failAt(failing, status));
-      await expect(open.merge()).rejects.toMatchObject({ code }); expect(open.calls.puts).toBe(0);
+    const status = (code: number) => () => new Response('{}', { status: code });
+    const failures: [string, () => unknown, string][] = [
+      ['transport error', () => { throw new Error('down'); }, 'github_transport'],
+      ['non-JSON body', () => new Response('not json'), 'github_response'],
+      ['object body', () => ({}), 'github_response'],
+      ['null body', () => null, 'github_response'],
+      ...[400, 404, 410, 422, 429, 500].map(code => [`HTTP ${code}`, status(code), 'github_http'] as [string, () => unknown, string]),
+      ...[401, 403].map(code => [`HTTP ${code}`, status(code), 'github_auth'] as [string, () => unknown, string]),
+    ];
+    for (const failing of [2, 3]) {
+      for (const [label, fail, code] of failures) {
+        // Earlier pages alone would pass, so only the failing later page can block.
+        const rules = (url: URL) => {
+          const page = Number(url.searchParams.get('page'));
+          if (page === failing) return fail();
+          return page === 1 ? [ciRule(), ...filler.slice(1)] : filler;
+        };
+        for (const classic of [strictClassic, notProtected]) {
+          const g = gated(classic, rules);
+          const err = await g.merge().catch(e => e);
+          expect(err, `${label} on page ${failing}`).toMatchObject({ code }); expect(g.calls.puts).toBe(0);
+          expect(g.calls.paths).toContain(`/repos/acme/repo/rules/branches/main?per_page=100&page=${failing}`);
+        }
+      }
     }
+  });
+  test('every item of a check list is validated wherever it sits', async () => {
+    const admins = { enforce_admins: { enabled: true } };
+    const lists: [string, (items: unknown[]) => ReturnType<typeof gated>][] = [
+      ['classic contexts', items => gated({ required_status_checks: { strict: true, contexts: items }, ...admins }, [])],
+      ['classic checks', items => gated({ required_status_checks: { strict: true, checks: items.map(i => i === 'ci' ? { context: 'ci' } : { context: i }) }, ...admins }, [])],
+      ['rule checks', items => gated(notProtected, [ciRule({ required_status_checks: items.map(i => i === 'ci' ? { context: 'ci' } : { context: i }) })])],
+      ['rule checks beside classic', items => gated(strictClassic, [ciRule({ required_status_checks: items.map(i => i === 'ci' ? { context: 'ci' } : { context: i }) })])],
+    ];
+    const positions: [string, (bad: unknown) => unknown[]][] = [
+      ['first', bad => [bad, 'ci', 'ci']], ['middle', bad => ['ci', bad, 'ci']], ['last', bad => ['ci', 'ci', bad]],
+    ];
+    for (const [list, build] of lists) {
+      for (const [position, items] of positions) {
+        for (const bad of [5, null]) {
+          const g = build(items(bad));
+          await expect(g.merge(), `${list}, ${bad} at ${position}`).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+        }
+      }
+    }
+    // The same lists with every item valid are accepted, so the rejections above come from the bad item alone.
+    for (const [, build] of lists) { const g = build(['ci', 'ci', 'ci']); await g.merge(); expect(g.calls.puts).toBe(1); }
   });
   test('a null inside a required status checks rule is malformed, not empty', async () => {
     for (const rule of [ciRule({ required_status_checks: null }), { ...ciRule(), parameters: null }]) {
