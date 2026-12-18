@@ -214,6 +214,12 @@ test("ready is a registered command with strict parsing and a provider guard", (
     expect(bogus.status).not.toBe(0);
     expect(bogus.body.error.code).toBe("USAGE");
     expect(bogus.body.error.message).toContain("Unknown option");
+    for (const option of [["--title", "t"], ["--body", "b"]]) {
+      const extra = tracks(d, "ready", "x", ...option);
+      expect(extra.status).not.toBe(0);
+      expect(extra.body.error.code).toBe("USAGE");
+      expect(extra.body.error.message).toContain("not valid for ready");
+    }
     expect(tracks(d, "open", "x").status).toBe(0);
     const local = tracks(d, "ready", "x", "--non-interactive");
     expect(local.status).not.toBe(0);

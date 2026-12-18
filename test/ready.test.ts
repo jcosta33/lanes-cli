@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { run } from "../src/core";
 
@@ -86,6 +86,12 @@ async function scenario(
         };
         if (!/markPullRequestReadyForReview\s*\(\s*input/.test(query))
           return json({ unexpected: "graphql" }, 404);
+        if (
+          !/\$pullRequestId:\s*ID!/.test(query) ||
+          !/pullRequestId:\s*\$pullRequestId/.test(query) ||
+          !/pullRequest\s*\{\s*isDraft\s*\}/.test(query)
+        )
+          return json({ message: "malformed mutation" }, 400);
         host.mutations.push(variables.pullRequestId);
         const convert = () => {
           host.draft = false;
@@ -181,6 +187,9 @@ async function scenario(
     };
     const harness: Harness = {
       host,
+      path,
+      git: (...args: string[]) => git(path, ...args),
+      repoGit: (...args: string[]) => git(repo, ...args),
       owner,
       other: { cwd: repo, actor: "intruder" },
       commit,
@@ -221,6 +230,9 @@ type Harness = {
     mutations: string[];
     patches: unknown[];
   };
+  path: string;
+  git: (...args: string[]) => string;
+  repoGit: (...args: string[]) => string;
   owner: { cwd: string; actor: string };
   other: { cwd: string; actor: string };
   commit: (name: string) => Promise<string>;
@@ -608,6 +620,135 @@ test(
       );
       expect(h.host.mutations).toEqual(["PR_node1"]);
       await h.noPending();
+    }),
+  T,
+);
+
+const ready = (h: Harness, dryRun = false, who = h.owner) =>
+  run({ kind: "ready", id: "feature" }, dryRun ? { ...who, dryRun } : who);
+const untouched = async (h: Harness) => {
+  expect(h.host.mutations).toEqual([]);
+  expect(h.host.draft).toBe(true);
+  await h.noPending();
+};
+
+test(
+  "ready refuses a dirty checkout or an operation in progress without mutating",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      await writeFile(join(h.path, "scratch.txt"), "uncommitted\n");
+      await expect(ready(h)).rejects.toThrow("dirty");
+      await expect(ready(h, true)).rejects.toThrow("dirty");
+      await untouched(h);
+      await rm(join(h.path, "scratch.txt"));
+      const marker = resolve(
+        h.path,
+        h.git("rev-parse", "--git-path", "MERGE_HEAD"),
+      );
+      await writeFile(marker, `${h.host.head}\n`);
+      await expect(ready(h)).rejects.toThrow("operation in progress");
+      await untouched(h);
+      await rm(marker);
+      expect(await ready(h)).toMatchObject({ changed: true, draft: false });
+    }),
+  T,
+);
+
+test(
+  "ready refuses a stale target until the track is synced",
+  () =>
+    scenario("github", async (h) => {
+      const c1 = await h.commit("c1");
+      await h.publish();
+      // The remote-tracking base advances but the track is not synced.
+      h.repoGit("update-ref", "refs/remotes/origin/main", c1);
+      await expect(ready(h)).rejects.toThrow(
+        "Track target is stale or not integrated; sync first",
+      );
+      await expect(ready(h, true)).rejects.toThrow("sync first");
+      await untouched(h);
+    }),
+  T,
+);
+
+test(
+  "a non-owner is refused before any dry-run or no-op outcome",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      await expect(ready(h, true, h.other)).rejects.toThrow("belongs to");
+      h.host.draft = false;
+      await expect(ready(h, true, h.other)).rejects.toThrow("belongs to");
+      await expect(ready(h, false, h.other)).rejects.toThrow("belongs to");
+      expect(h.host.mutations).toEqual([]);
+      await h.noPending();
+    }),
+  T,
+);
+
+test(
+  "a dry run applies the same refusals as a real run",
+  async () => {
+    await scenario("github", async (h) => {
+      await h.commit("unpublished");
+      await expect(ready(h, true)).rejects.toThrow("publish first");
+      await h.publish();
+      await h.commit("second");
+      await expect(ready(h, true)).rejects.toThrow("publish first");
+      await untouched(h);
+    });
+    await scenario("github", async (h) => {
+      await h.publish();
+      h.host.baseRef = "elsewhere";
+      await expect(ready(h, true)).rejects.toThrow("does not match");
+      await untouched(h);
+    });
+    await scenario("local", async (h) => {
+      await h.commit("first");
+      await expect(ready(h, true)).rejects.toThrow("Only GitHub tracks");
+      await h.noPending();
+    });
+  },
+  T * 3,
+);
+
+test(
+  "an already ready pull request with a different identity is rejected, not a no-op",
+  async () => {
+    const drift: Array<(h: Harness) => void> = [
+      (h) => (h.host.baseRef = "elsewhere"),
+      (h) => (h.host.headRef = "lanes/other"),
+    ];
+    for (const change of drift)
+      await scenario("github", async (h) => {
+        await h.publish();
+        h.host.draft = false;
+        change(h);
+        await expect(ready(h)).rejects.toThrow("does not match");
+        await expect(ready(h, true)).rejects.toThrow("does not match");
+        expect(h.host.mutations).toEqual([]);
+        await h.noPending();
+      });
+  },
+  T * 2,
+);
+
+test(
+  "ready and its dry run are refused while an operation is pending",
+  () =>
+    scenario("github", async (h) => {
+      await h.publish();
+      h.host.mode = "convert-then-500";
+      await expect(ready(h)).rejects.toThrow("HTTP 500");
+      await expect(ready(h)).rejects.toThrow("Recover the pending operation");
+      await expect(ready(h, true)).rejects.toThrow(
+        "Recover the pending operation",
+      );
+      expect(h.host.mutations).toEqual(["PR_node1"]);
+      expect(await run({ kind: "recover" }, h.owner)).toMatchObject({
+        recovered: "ready",
+      });
     }),
   T,
 );

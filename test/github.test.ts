@@ -137,6 +137,7 @@ describe('GitHub markReady', () => {
     const result = await gh.markReady(4, A);
     expect(result.changed).toBe(true); expect(result.pull.draft).toBe(false);
     expect(sent?.query).toMatch(/markPullRequestReadyForReview\s*\(\s*input/); expect(sent?.variables).toEqual({ pullRequestId: 'PR_node4' });
+    expect(sent?.query).toMatch(/\$pullRequestId:\s*ID!/); expect(sent?.query).toMatch(/pullRequestId:\s*\$pullRequestId/); expect(sent?.query).toMatch(/pullRequest\s*\{\s*isDraft\s*\}/);
     expect(requests.filter(r => r.startsWith('PATCH'))).toEqual([]);
   });
   test('is a no-op without a mutation when the pull is not a draft', async () => {
@@ -152,6 +153,7 @@ describe('GitHub markReady', () => {
     await expect(client((_u, i) => { count(i); return draftPull; }).markReady(4, B)).rejects.toThrow('not eligible');
     await expect(client((_u, i) => { count(i); return { ...pull, draft: true }; }).markReady(4, A)).rejects.toThrow('Malformed');
     await expect(client((_u, i) => { count(i); return { ...draftPull, node_id: '' }; }).markReady(4, A)).rejects.toThrow('Malformed');
+    await expect(client((_u, i) => { count(i); return { ...draftPull, node_id: 123 }; }).markReady(4, A)).rejects.toThrow('Malformed');
     expect(posts).toBe(0);
   });
   test('refuses error responses and conversions that are not confirmed', async () => {
