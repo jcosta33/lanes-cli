@@ -84,7 +84,7 @@ async function scenario(
           query: string;
           variables: { pullRequestId: string };
         };
-        if (!query.includes("markPullRequestReadyForReview"))
+        if (!/markPullRequestReadyForReview\s*\(\s*input/.test(query))
           return json({ unexpected: "graphql" }, 404);
         host.mutations.push(variables.pullRequestId);
         const convert = () => {

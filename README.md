@@ -188,7 +188,10 @@ cleanup = true
   strict up-to-date checks, administrator enforcement and at least one required
   context. New PRs start as drafts. The owner runs `tracks ready ID` to mark
   one ready for review. GitHub still controls hosted status and merge
-  eligibility.
+  eligibility. `tracks ready` refuses unless the publication is current, so
+  publish again after new commits. Marking an already-ready PR is a no-op, and
+  `--dry-run` previews the change. An interrupted run leaves a pending
+  operation that `tracks recover` reconciles.
 - **Simulate hosting in tests.** Set `LANES_GITHUB_API_URL` to an explicit loopback
   HTTP service and use `LANES_GITHUB_TEST_TOKEN`. Tracks keeps real GitHub tokens
   away from loopback.

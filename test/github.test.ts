@@ -136,7 +136,7 @@ describe('GitHub markReady', () => {
     });
     const result = await gh.markReady(4, A);
     expect(result.changed).toBe(true); expect(result.pull.draft).toBe(false);
-    expect(sent?.query).toContain('markPullRequestReadyForReview'); expect(sent?.variables).toEqual({ pullRequestId: 'PR_node4' });
+    expect(sent?.query).toMatch(/markPullRequestReadyForReview\s*\(\s*input/); expect(sent?.variables).toEqual({ pullRequestId: 'PR_node4' });
     expect(requests.filter(r => r.startsWith('PATCH'))).toEqual([]);
   });
   test('is a no-op without a mutation when the pull is not a draft', async () => {

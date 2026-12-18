@@ -222,7 +222,8 @@ test("ready is a registered command with strict parsing and a provider guard", (
     expect(local.body.error.message).toBe("Only GitHub tracks have draft pull requests");
     const help = cmd(d, process.execPath, [cli, "--help"]);
     expect(help.status).toBe(0);
-    expect(help.stdout).toContain("ready");
+    expect(help.stdout).toContain("publish, ready, review");
+    expect(help.stdout).toContain("claim|sync|ready|checks");
   } finally {
     rmSync(d, { recursive: true, force: true });
     rmSync(d + "-lanes", { recursive: true, force: true });
