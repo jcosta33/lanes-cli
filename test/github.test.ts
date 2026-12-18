@@ -305,6 +305,62 @@ describe('GitHub base protection', () => {
       await expect(g.merge('squash')).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
     }
   });
+  test('classic linear history never stands in for checks, strictness or administrator enforcement', async () => {
+    const history = { required_linear_history: { enabled: true } };
+    const admins = { enforce_admins: { enabled: true } };
+    const cases: unknown[] = [
+      { required_status_checks: { strict: true, contexts: [] }, ...admins, ...history },
+      { required_status_checks: { strict: true, checks: [] }, ...admins, ...history },
+      { required_status_checks: { strict: true }, ...admins, ...history },
+      { required_status_checks: { strict: true, contexts: ['ci'] }, enforce_admins: { enabled: false }, ...history },
+      { required_status_checks: { strict: true, checks: [{ context: 'ci' }] }, enforce_admins: { enabled: false }, ...history },
+    ];
+    for (const classic of cases) {
+      const g = gated(classic, []);
+      for (const strategy of ['squash', 'rebase'] as const) {
+        const err = await g.merge(strategy).catch(e => e);
+        expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('required status check');
+      }
+      expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('refuses a merge queue whichever merge method is configured', async () => {
+    for (const strategy of ['merge', 'squash', 'rebase'] as const) {
+      for (const g of [gated(strictClassic, [ciRule(), { type: 'merge_queue', parameters: {} }]), gated(notProtected, [ciRule(), { type: 'merge_queue' }])]) {
+        const err = await g.merge(strategy).catch(e => e);
+        expect(err).toMatchObject({ code: 'github_protection' }); expect(String(err.message)).toContain('merge queue'); expect(g.calls.puts).toBe(0);
+      }
+    }
+  });
+  test('sends the configured strategy as the merge method', async () => {
+    for (const strategy of ['merge', 'squash', 'rebase'] as const) {
+      const sent: unknown[] = [];
+      const gh = client((url, init) => { if (url.pathname.endsWith('/protection')) return strictClassic; if (url.pathname.includes('/rules/branches/')) return []; if (url.pathname.endsWith('/branches/main')) return { commit: { sha: B } }; if (url.pathname.endsWith('/merge')) { expect(init.method).toBe('PUT'); sent.push(JSON.parse(String(init.body))); return { merged: true, sha: B }; } return pull; });
+      expect(await gh.merge(4, A, strategy, { base: 'main', baseHead: B })).toEqual({ sha: B });
+      expect(sent).toEqual([{ sha: A, merge_method: strategy }]);
+    }
+  });
+  test('null classic fields are malformed, never tolerated, even when a ruleset check would pass', async () => {
+    const admins = { enforce_admins: { enabled: true } };
+    for (const classic of [
+      { required_status_checks: { strict: true, contexts: null }, ...admins },
+      { required_status_checks: { strict: true, contexts: ['ci'], checks: null }, ...admins },
+      { required_status_checks: { strict: true, checks: null }, ...admins },
+      { ...strictClassic, required_linear_history: { enabled: null } },
+    ]) {
+      for (const strategy of ['merge', 'squash'] as const) {
+        const g = gated(classic, [ciRule()]);
+        await expect(g.merge(strategy)).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+      }
+    }
+  });
+  test('rejects look-alike merge strategies before any request', async () => {
+    const g = gated(strictClassic, []);
+    for (const strategy of ['merge-ff', 'Merge', 'squash ', 'rebase-merge', '']) {
+      await expect(g.gh.merge(4, A, strategy as Strategy, { base: 'main', baseHead: B })).rejects.toMatchObject({ code: 'github_input' });
+    }
+    expect(g.calls.paths).toEqual([]); expect(g.calls.puts).toBe(0);
+  });
   test('rejects an invalid merge strategy before any request', async () => {
     const g = gated(strictClassic, []);
     // @ts-expect-error deliberately outside the strategy union
@@ -484,6 +540,83 @@ describe('GitHub ruleset bypass and linear history', () => {
       gated(notProtected, [ciRule({ required_status_checks: [{ context: '' }] })]),
       gated(strictClassic, [ciRule({ required_status_checks: [{ context: '' }] })]),
     ]) { await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0); }
+  });
+  test('a pull_request rule without allowed merge methods does not stop later rules being read', async () => {
+    const queue = { type: 'merge_queue' };
+    for (const open of [prRule(), { type: 'pull_request' }, { type: 'pull_request', parameters: {} }]) {
+      for (const classic of [notProtected, strictClassic]) {
+        const queued = gated(classic, [open, ciRule(), queue]);
+        await expect(queued.merge()).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('merge queue') }); expect(queued.calls.puts).toBe(0);
+        const history = gated(classic, [open, ciRule(), linear]);
+        await expect(history.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('linear history') }); expect(history.calls.puts).toBe(0);
+        await history.merge('squash'); expect(history.calls.puts).toBe(1);
+        const restricted = gated(classic, [open, ciRule(), prRule(['squash'])]);
+        await expect(restricted.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('merge method') }); expect(restricted.calls.puts).toBe(0);
+        await restricted.merge('squash'); expect(restricted.calls.puts).toBe(1);
+      }
+    }
+  });
+  test('repeated required linear history rules still refuse the merge method', async () => {
+    for (const classic of [notProtected, strictClassic]) {
+      const g = gated(classic, [ciRule(), { ...linear, ruleset_source_type: 'Repository' }, { ...linear, ruleset_source_type: 'Organization' }]);
+      await expect(g.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('linear history') }); expect(g.calls.puts).toBe(0);
+      await g.merge('squash'); await g.merge('rebase'); expect(g.calls.puts).toBe(2);
+      const three = gated(classic, [linear, ciRule(), linear, linear]);
+      await expect(three.merge('merge')).rejects.toMatchObject({ code: 'github_protection' }); expect(three.calls.puts).toBe(0);
+    }
+  });
+  test('honours rules from every page of a multi-page rules list', async () => {
+    const fill = (...head: unknown[]) => [...head, ...Array.from({ length: 100 - head.length }, () => ({ type: 'deletion' }))];
+    const paged = (record: string[], ...pages: unknown[][]) => (url: URL) => { const page = url.searchParams.get('page')!; record.push(page); return pages[Number(page) - 1] ?? []; };
+    const seen: string[] = [];
+    const queued = gated(notProtected, paged(seen, fill({ type: 'merge_queue' }), fill(), [ciRule()]));
+    await expect(queued.merge()).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('merge queue') }); expect(queued.calls.puts).toBe(0);
+    expect(seen).toEqual(['1', '2', '3']);
+    const restricted = gated(notProtected, paged([], fill(prRule(['squash'])), fill(), [ciRule()]));
+    await expect(restricted.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('merge method') }); expect(restricted.calls.puts).toBe(0);
+    await restricted.merge('squash'); expect(restricted.calls.puts).toBe(1);
+    const history = gated(notProtected, paged([], fill(linear), fill(), [ciRule()]));
+    await expect(history.merge('merge')).rejects.toMatchObject({ code: 'github_protection', message: expect.stringContaining('linear history') }); expect(history.calls.puts).toBe(0);
+    // A check supplied only on page 3 counts, and a queue only on page 3 still refuses.
+    const third = gated(notProtected, paged([], fill(), fill(), [ciRule()]));
+    await third.merge(); expect(third.calls.puts).toBe(1);
+    const lateQueue = gated(strictClassic, paged([], fill(), fill(), [{ type: 'merge_queue' }]));
+    await expect(lateQueue.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(lateQueue.calls.puts).toBe(0);
+    const lateMethods = gated(strictClassic, paged([], fill(), fill(), [prRule(['squash'])]));
+    await expect(lateMethods.merge('merge')).rejects.toMatchObject({ code: 'github_protection' }); expect(lateMethods.calls.puts).toBe(0);
+  });
+  test('a failing ruleset detail or classic read blocks, whether malformed or unauthorised', async () => {
+    const badJson = gated(notProtected, [ciRule()], () => new Response('not json'));
+    await expect(badJson.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(badJson.calls.puts).toBe(0);
+    const unauthorised = gated(notProtected, [ciRule()], () => new Response('{}', { status: 401 }));
+    await expect(unauthorised.merge()).rejects.toMatchObject({ code: 'github_auth' }); expect(unauthorised.calls.puts).toBe(0);
+    // Classic would otherwise be treated as unprotected, and the ruleset check passes, so only the failure itself can block.
+    const classic = gated(() => new Response('{}', { status: 401 }), [ciRule()]);
+    await expect(classic.merge()).rejects.toMatchObject({ code: 'github_auth' }); expect(classic.calls.puts).toBe(0);
+    const classicAlone = gated(() => new Response('{}', { status: 401 }), []);
+    await expect(classicAlone.merge()).rejects.toMatchObject({ code: 'github_auth' }); expect(classicAlone.calls.puts).toBe(0);
+  });
+  test('a numeric-string ruleset id is rejected, not coerced', async () => {
+    for (const id of ['1', '77', ' 1']) {
+      for (const classic of [notProtected, strictClassic]) {
+        const g = gated(classic, [ciIn(id)]);
+        await expect(g.merge()).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0); expect(g.calls.rulesets).toEqual([]);
+      }
+    }
+  });
+  test('bypass values merely containing "never" never pass', async () => {
+    for (const value of ['not_never', 'never_ever', 'nevernot', 'never ', ' never', 'never,always', 'NEVER']) {
+      const g = gated(notProtected, [ciRule()], bypass(value));
+      await expect(g.merge()).rejects.toMatchObject({ code: 'github_protection' }); expect(g.calls.puts).toBe(0);
+    }
+  });
+  test('an empty merge method name is malformed, not a restriction', async () => {
+    for (const methods of [[''], ['merge', ''], ['', 'squash']]) {
+      for (const classic of [notProtected, strictClassic]) {
+        const g = gated(classic, [ciRule(), prRule(methods)]);
+        await expect(g.merge('squash')).rejects.toMatchObject({ code: 'github_response' }); expect(g.calls.puts).toBe(0);
+      }
+    }
   });
   test('stops reading rules at the pagination limit', async () => {
     const g = gated(strictClassic, () => Array.from({ length: 100 }, () => ({ type: 'deletion' })));
